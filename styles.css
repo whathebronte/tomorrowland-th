@@ -232,6 +232,41 @@ button { font: inherit; cursor: pointer; }
 }
 .demobadge { display: inline-block; margin-top: 14px; background: var(--tight-bg); color: var(--tight-dark); border-radius: 999px; padding: 4px 12px; font-size: 13px; font-weight: 700; }
 
+/* Sign-in screen: full-height column, hero centred in the free space,
+   privacy line, Google button and byline anchored at the bottom.
+   Page padding totals 40px top, 30px sides, 40px bottom together
+   with #app's own padding (20px top, 16px sides, 40px bottom). */
+.signin {
+  display: flex; flex-direction: column;
+  min-height: calc(100vh - 60px);
+  min-height: calc(100dvh - 60px);
+  padding: 20px 14px 0;
+}
+.signin-hero { flex: 1; display: flex; flex-direction: column; justify-content: center; }
+.signin-wordmark {
+  font-family: "Anton", sans-serif; font-size: 52px; line-height: 1.04;
+  letter-spacing: 0.005em; text-transform: lowercase; color: #1c1a15;
+}
+.signin-wordmark .th { display: block; color: #118f64; }
+.signin-dates {
+  margin-top: 18px; font-size: 11.5px; font-weight: 500;
+  letter-spacing: 0.13em; white-space: nowrap; text-transform: uppercase; color: #6f6a5c;
+}
+.signin-rule { margin-top: 26px; width: 34px; height: 4px; border-radius: 2px; background: #118f64; }
+.signin-lead { margin: 26px 0 0; font-size: 19px; line-height: 1.45; font-weight: 500; max-width: 300px; color: #1c1a15; }
+.signin-privacy { margin: 0 0 14px; font-size: 13.5px; line-height: 1.5; color: #6f6a5c; text-align: center; }
+.signin-gbtn {
+  display: flex; align-items: center; justify-content: center; gap: 12px;
+  width: 100%; height: 56px; background: var(--surface);
+  border: 1px solid #ddd5c0; border-radius: 14px;
+  box-shadow: 0 1px 2px rgb(28 26 21 / 0.06), 0 8px 20px rgb(28 26 21 / 0.06);
+  font-size: 16px; font-weight: 600; color: #1c1a15;
+}
+.signin-gbtn svg { width: 20px; height: 20px; flex: none; }
+.signin-byline { margin: 16px 0 0; text-align: center; font-size: 12px; color: #a39c8a; }
+.signin-byline a { color: #6f6a5c; text-decoration: none; font-weight: 500; }
+.signin-demo { margin: 12px 0 0; text-align: center; font-size: 13px; color: var(--dim); }
+
 /* ---------- sheets ---------- */
 .backdrop {
   position: fixed; inset: 0; background: rgb(30 24 10 / 0.45);
