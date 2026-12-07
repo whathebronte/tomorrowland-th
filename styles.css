@@ -100,8 +100,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .pill.static { cursor: default; }
 /* The three counter pills always share one line: at phone widths they
    step down in type and padding instead of the last pill wrapping onto
-   a row of its own. Wider screens keep the original sizing. The user
-   row beside them still wraps beneath as one whole piece. */
+   a row of its own. Wider screens keep the original sizing. */
 .headrow .pill { white-space: nowrap; }
 @media (max-width: 430px) {
   .headrow { gap: 6px; }
@@ -121,8 +120,6 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .dot.must { background: var(--must-dot); }
 .dot.maybe { background: var(--maybe-dot); }
 
-.userrow { margin-left: auto; display: flex; align-items: center; gap: 8px; }
-.userrow .who { font-size: 13px; color: var(--dim); max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .linkbtn { background: none; border: none; padding: 4px; color: var(--dim); text-decoration: underline; font-size: 13px; }
 
 /* ---------- nav ---------- */
@@ -260,6 +257,10 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .sw.maybe { background: var(--maybe-bg); border: 1px solid var(--maybe-dot); }
 .sw.clash { background: var(--clash-bg); border: 1px solid var(--clash-dark); }
 .sw.tight { background: var(--tight-bg); border: 1px solid var(--tight-dark); }
+
+/* ---------- account footer (foot of the Share view only) ---------- */
+.accountfoot { margin-top: 18px; text-align: center; color: var(--dim); font-size: 13px; }
+.accountfoot .linkbtn { padding: 4px 2px; }
 
 /* ---------- sign-in / setup ---------- */
 .center { text-align: center; padding-top: 8vh; }

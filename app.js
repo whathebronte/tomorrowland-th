@@ -236,9 +236,6 @@ function tierCounts() {
 
 function headerHtml({ showNav = true } = {}) {
   const { must, maybe } = tierCounts();
-  const who = user
-    ? `<span class="userrow"><span class="who">${esc(user.displayName || user.email || "")}</span><button class="linkbtn" data-action="signout">Sign out</button></span>`
-    : "";
   return `
   <header>
     <div class="wordmark"><span class="l1">tomorrowland</span><span class="l2">thailand</span></div>
@@ -247,7 +244,6 @@ function headerHtml({ showNav = true } = {}) {
       <span class="pill static" id="countdown">${esc(countdownText())}</span>
       <button class="pill must ${ui.tierFilter === "must" ? "on" : ""}" data-action="tierfilter" data-tier="must"><span class="dot must"></span>${must} must see</button>
       <button class="pill maybe ${ui.tierFilter === "maybe" ? "on" : ""}" data-action="tierfilter" data-tier="maybe"><span class="dot maybe"></span>${maybe} maybe</button>
-      ${who}
     </div>
     ${DEMO ? `<span class="demobadge">Demo mode — pretend account, nothing leaves this browser</span>` : ""}
     ${
@@ -277,6 +273,12 @@ function legendHtml() {
     <span><i class="sw clash"></i>Clash</span>
     <span><i class="sw tight"></i>Tight connection</span>
   </footer>`;
+}
+
+// Quiet signed-in line, shown only at the foot of the Share view.
+function accountFooterHtml() {
+  if (!user) return "";
+  return `<footer class="accountfoot">Signed in as ${esc(user.displayName || user.email || "")} · <button class="linkbtn" data-action="signout">Sign out</button></footer>`;
 }
 
 // ---------------- My schedule ----------------
@@ -1229,7 +1231,8 @@ function render() {
   }
   const view =
     ui.view === "schedule" ? scheduleView() : ui.view === "timetable" ? timetableView() : shareView();
-  $app.innerHTML = headerHtml() + view + legendHtml();
+  $app.innerHTML =
+    headerHtml() + view + legendHtml() + (ui.view === "share" ? accountFooterHtml() : "");
   window.scrollTo(0, scrollY);
   maybeStartGuide();
 }
