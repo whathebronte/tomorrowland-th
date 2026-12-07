@@ -655,6 +655,283 @@ function renderSheet() {
   });
 }
 
+// ---------------- first-run guide (coach marks) ----------------
+// Ported from the Palm Reader (palm-queue) reader tour
+// (src/app/features/reader/reader-tour.ts + reader-guide.ts): a
+// ring highlights the real control for each step and a small
+// bubble sits next to it. Positions come from getBoundingClientRect
+// and are always clamped inside the viewport. The tour closes with
+// Done (finished) or Skip, and either way it is not shown again.
+//
+// One step per tab, three steps total. Each step runs on first
+// arrival at its own tab and points at that tab's main action.
+// The share step waits until there is an export button to point
+// at, which needs at least one pick.
+
+const GUIDE_MARGIN = 16;
+const GUIDE_GAP = 14;
+const GUIDE_RING_PAD = 4;
+
+const SCHEDULE_GUIDE = [
+  {
+    targets: [".setrow", ".card"],
+    text: "Your picks and clashes live here.",
+  },
+];
+
+const TIMETABLE_GUIDE = [
+  {
+    targets: [".tierpill", '[data-action="panel"][data-panel="genres"]'],
+    text: "Add sets with the pill, and filter by genre.",
+  },
+];
+
+const SHARE_GUIDE = [
+  {
+    targets: ['[data-action="export-img"]'],
+    text: "Export your schedule as an image.",
+  },
+];
+
+const GUIDE_KEYS = {
+  schedule: "tomorrowland.scheduleGuideSeen",
+  timetable: "tomorrowland.timetableGuideSeen",
+  share: "tomorrowland.shareGuideSeen",
+};
+
+// Has this device already seen the guide? Never throws (storage can be blocked).
+function guideSeen(key) {
+  try {
+    return localStorage.getItem(key) === "1";
+  } catch {
+    return false;
+  }
+}
+
+// Remembers on this device that the guide has been seen. Never throws.
+// The flag lives in localStorage, as in the Palm Reader pattern (and
+// demo mode keeps its whole plan there too): the Firestore plan
+// document may only hold picks, splits and bufferMinutes under
+// firestore.rules, so the flag cannot ride along in the plan.
+function markGuideSeen(key) {
+  try {
+    localStorage.setItem(key, "1");
+  } catch {
+    // Storage is blocked. The guide may show again next visit, which is harmless.
+  }
+}
+
+let guide = null; // { steps, key, index, root, dim, ring, bubble, raf, settleUntil }
+
+// Called at the end of render(): starts a guide the first time its
+// view is reached, and never while one is already open.
+function maybeStartGuide() {
+  if (guide || !user || sheet) return;
+  if (ui.view === "schedule" && !guideSeen(GUIDE_KEYS.schedule)) {
+    if (guideFindTarget(SCHEDULE_GUIDE[0])) startGuide(SCHEDULE_GUIDE, GUIDE_KEYS.schedule);
+  } else if (ui.view === "timetable" && !guideSeen(GUIDE_KEYS.timetable)) {
+    if (guideFindTarget(TIMETABLE_GUIDE[0])) startGuide(TIMETABLE_GUIDE, GUIDE_KEYS.timetable);
+  } else if (ui.view === "share" && !guideSeen(GUIDE_KEYS.share)) {
+    if (guideFindTarget(SHARE_GUIDE[0])) startGuide(SHARE_GUIDE, GUIDE_KEYS.share);
+  }
+}
+
+function startGuide(steps, key) {
+  const root = document.createElement("div");
+  root.className = "tour";
+  root.innerHTML = `
+    <div class="tour-dim" hidden></div>
+    <div class="tour-ring" hidden></div>
+    <section class="tour-bubble" role="dialog" aria-labelledby="tour-title" tabindex="-1" style="top:${GUIDE_MARGIN}px;left:${GUIDE_MARGIN}px">
+      <div class="tour-head"><span>Planner guide</span><span data-role="counter" aria-live="polite"></span></div>
+      <h2 id="tour-title"></h2>
+      <div class="tour-foot">
+        <button type="button" class="tour-skip">Skip</button>
+        <span class="tour-spacer"></span>
+        <button type="button" class="tour-back">Back</button>
+        <button type="button" class="tour-next"></button>
+      </div>
+    </section>`;
+  document.body.appendChild(root);
+  guide = {
+    steps,
+    key,
+    index: 0,
+    root,
+    dim: root.querySelector(".tour-dim"),
+    ring: root.querySelector(".tour-ring"),
+    bubble: root.querySelector(".tour-bubble"),
+    raf: 0,
+    settleUntil: 0,
+  };
+  root.querySelector(".tour-skip").addEventListener("click", closeGuide);
+  root.querySelector(".tour-back").addEventListener("click", guideBack);
+  root.querySelector(".tour-next").addEventListener("click", guideNext);
+  document.addEventListener("keydown", guideKeys);
+  // Scrolling inside any container (not only the window) also moves targets.
+  document.addEventListener("scroll", guideSchedule, true);
+  window.addEventListener("resize", guideSchedule);
+  window.addEventListener("orientationchange", guideSchedule);
+  guideShow();
+  guide.bubble.focus({ preventScroll: true });
+  guideGoTo();
+}
+
+function closeGuide() {
+  if (!guide) return;
+  markGuideSeen(guide.key);
+  cancelAnimationFrame(guide.raf);
+  document.removeEventListener("keydown", guideKeys);
+  document.removeEventListener("scroll", guideSchedule, true);
+  window.removeEventListener("resize", guideSchedule);
+  window.removeEventListener("orientationchange", guideSchedule);
+  guide.root.remove();
+  guide = null;
+}
+
+function guideBack() {
+  if (!guide || guide.index === 0) return;
+  guide.index -= 1;
+  guideShow();
+  guideGoTo();
+}
+
+function guideNext() {
+  if (!guide) return;
+  if (guide.index === guide.steps.length - 1) {
+    closeGuide();
+    return;
+  }
+  guide.index += 1;
+  guideShow();
+  guideGoTo();
+}
+
+function guideKeys(e) {
+  if (!guide) return;
+  if (e.key === "Escape") closeGuide();
+  else if (e.key === "ArrowRight" && !e.target.closest("input, textarea, select")) guideNext();
+  else if (e.key === "ArrowLeft" && !e.target.closest("input, textarea, select")) guideBack();
+}
+
+function guideShow() {
+  const step = guide.steps[guide.index];
+  guide.bubble.querySelector('[data-role="counter"]').textContent =
+    `${guide.index + 1} of ${guide.steps.length}`;
+  guide.bubble.querySelector("#tour-title").textContent = step.text;
+  guide.bubble.querySelector(".tour-back").disabled = guide.index === 0;
+  guide.bubble.querySelector(".tour-next").textContent =
+    guide.index === guide.steps.length - 1 ? "Done" : "Next";
+}
+
+function guideFindTarget(step) {
+  for (const selector of step.targets) {
+    const el = document.querySelector(selector);
+    if (el) return el;
+  }
+  return null;
+}
+
+// Scrolls the new step's target into view, then keeps re-placing while the scroll settles.
+function guideGoTo() {
+  const target = guideFindTarget(guide.steps[guide.index]);
+  if (target) {
+    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+    target.scrollIntoView({
+      block: "center",
+      inline: "nearest",
+      behavior: reduce ? "auto" : "smooth",
+    });
+  }
+  guide.settleUntil = performance.now() + 900;
+  guideSchedule();
+}
+
+function guideSchedule() {
+  if (!guide || guide.raf) return;
+  guide.raf = requestAnimationFrame(() => {
+    if (!guide) return;
+    guide.raf = 0;
+    guideCompute();
+    if (performance.now() < guide.settleUntil) guideSchedule();
+  });
+}
+
+function guideCompute() {
+  if (!guide) return;
+  const vw = document.documentElement.clientWidth || window.innerWidth;
+  const vh = window.innerHeight;
+  const width = Math.max(120, Math.min(320, vw - 2 * GUIDE_MARGIN));
+  const bubble = guide.bubble;
+  // Width is set here; measure the height at that width.
+  bubble.style.width = `${width}px`;
+  const bh = bubble.offsetHeight;
+  const clampLeft = (x) =>
+    Math.min(Math.max(x, GUIDE_MARGIN), Math.max(GUIDE_MARGIN, vw - GUIDE_MARGIN - width));
+  const clampTop = (y) =>
+    Math.min(Math.max(y, GUIDE_MARGIN), Math.max(GUIDE_MARGIN, vh - GUIDE_MARGIN - bh));
+
+  const target = guideFindTarget(guide.steps[guide.index]);
+  let place;
+  if (!target) {
+    place = {
+      top: clampTop((vh - bh) / 2),
+      left: clampLeft((vw - width) / 2),
+      width,
+      arrowX: null,
+      arrowSide: "top",
+      ring: null,
+    };
+  } else {
+    const r = target.getBoundingClientRect();
+    const ring = {
+      top: r.top - GUIDE_RING_PAD,
+      left: r.left - GUIDE_RING_PAD,
+      width: r.width + 2 * GUIDE_RING_PAD,
+      height: r.height + 2 * GUIDE_RING_PAD,
+    };
+    const below = r.bottom + GUIDE_RING_PAD + GUIDE_GAP;
+    const above = r.top - GUIDE_RING_PAD - GUIDE_GAP - bh;
+    const left = clampLeft(r.left + r.width / 2 - width / 2);
+    const centreX = r.left + r.width / 2;
+    const arrowX = Math.min(Math.max(centreX - left, 28), width - 28);
+    if (below + bh <= vh - GUIDE_MARGIN) {
+      place = { top: below, left, width, arrowX, arrowSide: "top", ring };
+    } else if (above >= GUIDE_MARGIN) {
+      place = { top: above, left, width, arrowX, arrowSide: "bottom", ring };
+    } else {
+      // Target too tall for either side: dock the bubble at whichever viewport edge has more room.
+      const dockBottom = r.top + r.height / 2 < vh / 2;
+      place = {
+        top: clampTop(dockBottom ? vh - GUIDE_MARGIN - bh : GUIDE_MARGIN),
+        left,
+        width,
+        arrowX: null,
+        arrowSide: "top",
+        ring,
+      };
+    }
+  }
+
+  if (place.ring) {
+    guide.dim.hidden = true;
+    guide.ring.hidden = false;
+    guide.ring.style.top = `${place.ring.top}px`;
+    guide.ring.style.left = `${place.ring.left}px`;
+    guide.ring.style.width = `${place.ring.width}px`;
+    guide.ring.style.height = `${place.ring.height}px`;
+  } else {
+    guide.ring.hidden = true;
+    guide.dim.hidden = false;
+  }
+  bubble.style.top = `${place.top}px`;
+  bubble.style.left = `${place.left}px`;
+  bubble.style.width = `${place.width}px`;
+  bubble.style.setProperty("--arrow-x", `${place.arrowX ?? 0}px`);
+  bubble.classList.toggle("arrow-top", place.arrowX !== null && place.arrowSide === "top");
+  bubble.classList.toggle("arrow-bottom", place.arrowX !== null && place.arrowSide === "bottom");
+}
+
 // ---------------- exports ----------------
 
 function pickedAllDays() {
@@ -953,6 +1230,7 @@ function render() {
     ui.view === "schedule" ? scheduleView() : ui.view === "timetable" ? timetableView() : shareView();
   $app.innerHTML = headerHtml() + view + legendHtml();
   window.scrollTo(0, scrollY);
+  maybeStartGuide();
 }
 
 // ---------------- events ----------------
