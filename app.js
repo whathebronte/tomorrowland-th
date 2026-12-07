@@ -1274,16 +1274,19 @@ document.addEventListener("click", (e) => {
     render();
   }
   else if (a === "genre-all") {
-    ui.genreFamily = null; ui.genreSub = null;
+    ui.genreFamily = null; ui.genreSub = null; ui.genreExpanded = null;
     render();
   }
   else if (a === "genre-parent") {
     const id = el.dataset.family;
-    if (ui.genreFamily === id && !ui.genreSub) ui.genreFamily = null;
+    if (ui.genreFamily === id && !ui.genreSub) {
+      ui.genreFamily = null; ui.genreExpanded = null;
+    }
     else {
       // One tap into a parent lands on the whole family, sub-row open.
+      // A family with no sub-row closes any other family's open panel.
       ui.genreFamily = id; ui.genreSub = null;
-      if (GENRE_FAMILY_BY_ID.get(id).genres.length > 1) ui.genreExpanded = id;
+      ui.genreExpanded = GENRE_FAMILY_BY_ID.get(id).genres.length > 1 ? id : null;
     }
     render();
   }
@@ -1303,7 +1306,7 @@ document.addEventListener("click", (e) => {
     render();
   }
   else if (a === "clearfilters") {
-    ui.genreFamily = null; ui.genreSub = null; ui.stages.clear(); ui.search = ""; ui.picksOnly = false; ui.tierFilter = null;
+    ui.genreFamily = null; ui.genreSub = null; ui.genreExpanded = null; ui.stages.clear(); ui.search = ""; ui.picksOnly = false; ui.tierFilter = null;
     render();
   }
   else if (a === "seg") setTier(Number(el.dataset.id), el.dataset.tier || null);
