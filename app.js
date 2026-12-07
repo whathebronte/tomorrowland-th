@@ -306,7 +306,7 @@ function flagsHtml(set, f) {
   }
   for (const sp of f.splits) {
     bits.push(
-      `<button class="flag split" data-action="flag" data-type="clash" data-a="${set.id}" data-b="${sp.other.id}">Split with ${esc(sp.other.artist)}${isEarlierSet(set, sp.other) ? ` · leave at ${esc(sp.crossover)}` : ""}</button>`,
+      `<button class="flag split" data-action="flag" data-type="clash" data-a="${set.id}" data-b="${sp.other.id}">Split with ${esc(sp.other.artist)}${isEarlierSet(set, sp.other) ? ` · <span class="keep">leave at ${esc(sp.crossover)}</span>` : ""}</button>`,
     );
   }
   return bits.length ? `<div class="flags">${bits.join("")}</div>` : "";
@@ -506,7 +506,7 @@ function posterCardHtml(dayIdx) {
       const bits = [`${esc(STAGE_NAMES[s.stage])} · ${plan.picks[s.id] === "must" ? "Must see" : "Maybe"}`];
       if (f?.clashes.length) bits.push(`<span class="pclash">· Clash</span>`);
       const sp = f?.splits.find((x) => isEarlierSet(s, x.other));
-      if (sp) bits.push(`· Split, leave at ${esc(sp.crossover)}`);
+      if (sp) bits.push(`· Split, <span class="keep">leave at ${esc(sp.crossover)}</span>`);
       return `<div class="prow">
         <span class="pmark ${plan.picks[s.id] === "must" ? "must" : ""}"></span>
         <span class="ptime">${esc(s.start)} to ${esc(s.end)}</span>
@@ -626,7 +626,7 @@ function resolveSheetHtml(aId, bId, type) {
       <button class="btn outline" data-action="keep" data-id="${second.id}" data-other="${first.id}">Keep ${esc(second.artist)} only</button>
       ${
         split
-          ? `<div class="splitbanner">Split planned — see ${esc(first.artist)}, leave at ${esc(split)}, then catch ${esc(second.artist)}.</div>
+          ? `<div class="splitbanner">Split planned — see ${esc(first.artist)}, <span class="keep">leave at ${esc(split)}</span>, then catch ${esc(second.artist)}.</div>
              <button class="btn outline" data-action="undosplit" data-a="${a.id}" data-b="${b.id}">Undo the split</button>`
           : `<button class="btn outline" data-action="split" data-a="${first.id}" data-b="${second.id}">Split them</button>`
       }`;
