@@ -64,6 +64,29 @@ Then open the Pages URL, sign in with Google, and plan. Friends do
 exactly the same with their own Google accounts — each of them gets
 their own private plan automatically.
 
+## Remaining go-live steps (status: 7 Dec 2026)
+
+Already done: the Firebase project `tomorrowland-th` exists, Google
+sign-in is enabled, Firestore `(default)` is created in
+asia-southeast1, the web app `tomorrowland-th-web` is registered, the
+real `firebaseConfig` is pasted into `config.js`, and
+`whathebronte.github.io` is in the Firebase authorized domains.
+
+Still to run, in order:
+
+1. **Push this repo** — still waiting for Dan's word. Nothing below
+   goes live until the commit is on GitHub.
+2. **Publish the rules:** Firebase console > project
+   `tomorrowland-th` > Build > Firestore Database > Rules. Delete the
+   default deny-all text, paste the whole of `firestore.rules` from
+   this repo exactly as written (it is the source of truth), and
+   click Publish.
+3. **Turn on GitHub Pages:** github.com/whathebronte/tomorrowland-th >
+   Settings > Pages > deploy from branch `main`, folder `/ (root)`.
+4. **Open the live app:** `https://whathebronte.github.io/tomorrowland-th/`
+   — the `whathebronte.github.io` domain is already in the Firebase
+   authorized domains, so Google sign-in works there straight away.
+
 ## Trying it without Firebase (demo mode)
 
 Open the app with `?demo` on the URL (locally:

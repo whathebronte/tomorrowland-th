@@ -10,12 +10,12 @@
 // ============================================================
 
 export const firebaseConfig = {
-  apiKey: "YOUR_API_KEY",
-  authDomain: "YOUR_PROJECT.firebaseapp.com",
-  projectId: "YOUR_PROJECT_ID",
-  storageBucket: "YOUR_PROJECT.firebasestorage.app",
-  messagingSenderId: "YOUR_SENDER_ID",
-  appId: "YOUR_APP_ID",
+  apiKey: "AIzaSyCipZdZQA_Bv0K2XzfH2Z-7Hq97uAVIdOA",
+  authDomain: "tomorrowland-th.firebaseapp.com",
+  projectId: "tomorrowland-th",
+  storageBucket: "tomorrowland-th.firebasestorage.app",
+  messagingSenderId: "1002774853012",
+  appId: "1:1002774853012:web:74403af65c8a4f1213cb81",
 };
 
 export function configIsPlaceholder() {
