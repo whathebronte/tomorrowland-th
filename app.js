@@ -671,14 +671,18 @@ const GUIDE_RING_PAD = 4;
 const SCHEDULE_GUIDE = [
   {
     targets: [".setrow", ".card"],
-    text: "Your picks and clashes live here.",
+    // State-aware: the line differs while the plan is still empty.
+    text: () =>
+      Object.keys(plan.picks).length
+        ? "Your picks and clashes live here."
+        : "Your weekend plan will live here.",
   },
 ];
 
 const TIMETABLE_GUIDE = [
   {
     targets: [".tierpill", '[data-action="panel"][data-panel="genres"]'],
-    text: "Add sets with the pill, and filter by genre.",
+    text: "Add sets with the pill, and filter by genre and stages.",
   },
 ];
 
@@ -814,7 +818,8 @@ function guideShow() {
   const step = guide.steps[guide.index];
   guide.bubble.querySelector('[data-role="counter"]').textContent =
     `${guide.index + 1} of ${guide.steps.length}`;
-  guide.bubble.querySelector("#tour-title").textContent = step.text;
+  guide.bubble.querySelector("#tour-title").textContent =
+    typeof step.text === "function" ? step.text() : step.text;
   guide.bubble.querySelector(".tour-back").disabled = guide.index === 0;
   guide.bubble.querySelector(".tour-next").textContent =
     guide.index === guide.steps.length - 1 ? "Done" : "Next";
