@@ -183,17 +183,27 @@ button { font: inherit; color: inherit; cursor: pointer; }
   width: 100%; font: inherit; padding: 10px 14px; border-radius: 12px;
   border: 1px solid var(--border); background: var(--bg); color: var(--text);
 }
-.filterrow { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+/* Filter hierarchy, three levels. Level 1: the groups (Genres /
+   Stages / My picks) sit in one segmented bar, with Clear as a quiet
+   underlined text action beside it. Level 2: panel chips are light
+   outlines on the page; only the selected chip fills. Level 3: the
+   genre family sub-panel nests under its parents, indented with a
+   green rule down its left edge. */
+.groupbar { display: flex; align-items: stretch; gap: 10px; margin-top: 12px; }
+.segmented { flex: 1; display: flex; background: #e9e2cf; border-radius: 12px; padding: 3px; }
+.fseg { flex: 1; border: 0; background: none; border-radius: 9px; padding: 9px 0; font-size: 13.5px; font-weight: 600; color: var(--dim); text-align: center; }
+.fseg.on { background: #1c1a15; color: var(--surface); box-shadow: 0 1px 3px rgb(28 26 21 / 0.25); }
+.clearbtn { align-self: center; border: 0; background: none; padding: 4px 0; font-size: 13.5px; font-weight: 500; color: var(--dim); text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
 .fbtn { border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 999px; padding: 6px 12px; font-weight: 600; font-size: 14px; }
 .fbtn.on { background: var(--day-bg); color: var(--day-dark); border-color: transparent; }
-.chippanel { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
-.chip { border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 999px; padding: 5px 11px; font-size: 13.5px; font-weight: 500; }
-.chip.on { background: var(--text); color: var(--surface); border-color: transparent; }
-.pchip { display: inline-flex; align-items: center; gap: 2px; padding: 3px 5px 3px 3px; }
-.pchip .pname { border: 0; background: none; color: inherit; padding: 2px 3px 2px 8px; }
-.pchip .chev { border: 0; padding: 0; width: 20px; height: 20px; border-radius: 50%; background: var(--surface-2); color: var(--dim); font-size: 10px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; }
-.pchip.on .chev { background: rgb(255 253 246 / 0.25); color: var(--surface); }
-.subrow { margin-top: 10px; background: var(--surface-2); border-radius: 12px; padding: 10px 12px 4px; }
+.chippanel { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.chip { display: inline-flex; align-items: center; height: 38px; padding: 0 13px; border-radius: 999px; background: transparent; border: 1.5px solid #cfc6ab; color: var(--text); font-size: 14px; font-weight: 500; }
+.chip.on { background: var(--surface); border: 2px solid var(--text); font-weight: 700; }
+.pchip { gap: 6px; padding: 0 6px 0 3px; }
+.pchip .pname { display: inline-flex; align-items: center; align-self: stretch; border: 0; background: none; color: inherit; font-weight: inherit; padding: 0 0 0 10px; }
+.pchip .chev { border: 0; padding: 0; width: 18px; height: 18px; border-radius: 50%; background: #e9e2cf; color: var(--dim); font-size: 10px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; }
+.pchip.on .chev { background: #1c1a15; color: var(--surface); }
+.subrow { margin-top: 12px; margin-left: 18px; border-left: 3px solid var(--mint); background: var(--surface-2); border-radius: 0 12px 12px 0; padding: 11px 12px 6px; }
 .subrow .sublabel { font-size: 11px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--dim); margin-bottom: 7px; }
 .subchip { border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 999px; padding: 4px 11px; font-size: 13px; font-weight: 500; margin: 0 6px 6px 0; }
 .subchip.on { background: var(--mint); border-color: transparent; color: #fff; }

@@ -462,17 +462,13 @@ function timetableView() {
   return `
   <section class="card filters">
     <input type="search" id="search" placeholder="Search artists" value="${esc(ui.search)}" autocomplete="off">
-    <div class="filterrow">
-      <button class="fbtn" data-action="panel" data-panel="genres">Genres${
-        ui.genreSub
-          ? ` · ${esc(genreName(ui.genreSub))}`
-          : ui.genreFamily
-            ? ` · ${esc(GENRE_FAMILY_BY_ID.get(ui.genreFamily).name)}`
-            : ""
-      }</button>
-      <button class="fbtn" data-action="panel" data-panel="stages">Stages${ui.stages.size ? ` · ${ui.stages.size}` : ""}</button>
-      <button class="fbtn ${ui.picksOnly ? "on" : ""}" data-action="picksonly">My picks</button>
-      ${n ? `<button class="fbtn" data-action="clearfilters">Clear (${n})</button>` : ""}
+    <div class="groupbar">
+      <div class="segmented">
+        <button class="fseg ${ui.panel === "genres" ? "on" : ""}" data-action="panel" data-panel="genres">Genres</button>
+        <button class="fseg ${ui.panel === "stages" ? "on" : ""}" data-action="panel" data-panel="stages">Stages</button>
+        <button class="fseg ${ui.picksOnly ? "on" : ""}" data-action="picksonly">My picks</button>
+      </div>
+      ${n ? `<button class="clearbtn" data-action="clearfilters">Clear</button>` : ""}
     </div>
     ${ui.panel === "genres" ? genrePanelHtml() : ""}
     ${
