@@ -694,13 +694,13 @@ const SCHEDULE_GUIDE = [
 
 const TIMETABLE_GUIDE = [
   {
-    targets: [".tierpill", '[data-action="panel"][data-panel="genres"]'],
-    text: "Add sets with the pill, and filter by genre and stages.",
-  },
-  {
     // The set card body: tapping it opens the artist sheet.
     targets: ['.setrow[data-action="artist"]', ".setrow", ".card"],
     text: "Tap an artist to see their details and watch a set.",
+  },
+  {
+    targets: [".tierpill", '[data-action="panel"][data-panel="genres"]'],
+    text: "Add sets with the pill, and filter by genre and stages.",
   },
 ];
 
