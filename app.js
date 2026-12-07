@@ -1,0 +1,968 @@
+// Tomorrowland Thailand — set planner.
+// Static app: Firebase Auth (Google) + Firestore. Each signed-in
+// person's plan lives in their own users/{uid} document and is
+// private to them (see firestore.rules).
+//
+// Demo mode: open with ?demo in the URL to try the whole app with a
+// pretend account and an in-browser plan. Demo mode never touches
+// Firebase and is kept fully separate from the real config.
+
+import { SETS, ARTISTS, STAGES, STAGE_NAMES, GENRES, DAYS } from "./data.js";
+import { firebaseConfig, configIsPlaceholder } from "./config.js";
+
+const DEMO = new URLSearchParams(location.search).has("demo");
+const GATES_OPEN = Date.parse("2026-12-11T13:00:00+07:00");
+const FESTIVAL_OVER = Date.parse("2026-12-14T00:00:00+07:00");
+const DAY_COLORS = ["fri", "sat", "sun"];
+
+const SET_BY_ID = new Map(SETS.map((s) => [s.id, s]));
+const $app = document.getElementById("app");
+const $sheet = document.getElementById("sheet-root");
+const $toast = document.getElementById("toast");
+
+// ---------------- state ----------------
+
+let user = null; // { uid, displayName, email } | null
+let authKnown = false;
+let plan = emptyPlan();
+let lastSavedJson = JSON.stringify(plan);
+
+const ui = {
+  view: "schedule", // schedule | timetable | share
+  day: 0, // index into DAYS
+  tierFilter: null, // null | "must" | "maybe"
+  search: "",
+  genres: new Set(),
+  stages: new Set(),
+  picksOnly: false,
+  panel: null, // null | "genres" | "stages"
+  copied: false,
+};
+
+let sheet = null; // { kind: "artist", name } | { kind: "resolve", aId, bId, type }
+
+function emptyPlan() {
+  return { picks: {}, splits: {}, bufferMinutes: 15 };
+}
+
+function esc(s) {
+  return String(s ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function toast(msg) {
+  $toast.textContent = msg;
+  $toast.hidden = false;
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => ($toast.hidden = true), 2600);
+}
+
+function pairKey(a, b) {
+  return `${Math.min(a, b)}:${Math.max(a, b)}`;
+}
+
+// The earlier set of a pair (start time, then id as tie-break) — the
+// "leave at" split marker belongs on the earlier set only.
+function isEarlierSet(s, other) {
+  return s.startTs < other.startTs || (s.startTs === other.startTs && s.id < other.id);
+}
+
+function firstName() {
+  const n = (user?.displayName || "").trim();
+  if (!n) return null;
+  return n.split(/\s+/)[0];
+}
+
+// "Dan's Schedule" — possessive of the first name, or the fallback.
+function scheduleTitle() {
+  const fn = firstName();
+  if (!fn) return "My Schedule";
+  return fn.endsWith("s") || fn.endsWith("S") ? `${fn}' Schedule` : `${fn}'s Schedule`;
+}
+
+// ---------------- plan changes ----------------
+
+let savePlan = async () => {}; // replaced by the active backend
+
+function mutate(fn) {
+  const prev = plan;
+  plan = JSON.parse(JSON.stringify(plan));
+  fn(plan);
+  render();
+  Promise.resolve(savePlan(JSON.parse(JSON.stringify(plan)))).catch(() => {
+    plan = prev;
+    render();
+    toast("Couldn't save — that change was undone.");
+  });
+}
+
+function setTier(setId, tier) {
+  mutate((p) => {
+    if (tier) p.picks[setId] = tier;
+    else {
+      delete p.picks[setId];
+      for (const k of Object.keys(p.splits)) {
+        const [a, b] = k.split(":").map(Number);
+        if (a === setId || b === setId) delete p.splits[k];
+      }
+    }
+  });
+}
+
+function cyclePick(setId) {
+  const cur = plan.picks[setId];
+  setTier(setId, cur === undefined ? "must" : cur === "must" ? "maybe" : null);
+}
+
+// ---------------- conflict engine ----------------
+
+function pickedSetsForDay(date, { ignoreTierFilter = false } = {}) {
+  return SETS.filter(
+    (s) =>
+      s.date === date &&
+      plan.picks[s.id] &&
+      (ignoreTierFilter || !ui.tierFilter || plan.picks[s.id] === ui.tierFilter),
+  ).sort((a, b) => a.startTs - b.startTs);
+}
+
+function allPickedForDay(date) {
+  return SETS.filter((s) => s.date === date && plan.picks[s.id]).sort(
+    (a, b) => a.startTs - b.startTs,
+  );
+}
+
+// Flags for a sorted list of picked sets (one festival day).
+// Returns Map<setId, { clashes: [{other, overlapMin, loud}], tight: {other, gapMin} | null, splits: [{other, crossover}] }>
+function computeFlags(sorted) {
+  const flags = new Map(
+    sorted.map((s) => [s.id, { clashes: [], tight: null, splits: [] }]),
+  );
+  for (let i = 0; i < sorted.length; i++) {
+    for (let j = i + 1; j < sorted.length; j++) {
+      const a = sorted[i], b = sorted[j];
+      const overlap = a.startTs < b.endTs && b.startTs < a.endTs;
+      if (!overlap) continue;
+      const key = pairKey(a.id, b.id);
+      if (plan.splits[key]) {
+        flags.get(a.id).splits.push({ other: b, crossover: plan.splits[key] });
+        flags.get(b.id).splits.push({ other: a, crossover: plan.splits[key] });
+      } else {
+        const overlapMin = Math.round(
+          (Math.min(a.endTs, b.endTs) - Math.max(a.startTs, b.startTs)) / 60000,
+        );
+        const loud = plan.picks[a.id] === "must" && plan.picks[b.id] === "must";
+        flags.get(a.id).clashes.push({ other: b, overlapMin, loud });
+        flags.get(b.id).clashes.push({ other: a, overlapMin, loud });
+      }
+    }
+  }
+  for (let i = 0; i < sorted.length; i++) {
+    const a = sorted[i];
+    const next = sorted.slice(i + 1).find((b) => b.startTs >= a.endTs);
+    if (!next) continue;
+    const gapMin = Math.round((next.startTs - a.endTs) / 60000);
+    if (gapMin < plan.bufferMinutes && next.stage !== a.stage) {
+      flags.get(a.id).tight = { other: next, gapMin };
+    }
+  }
+  return flags;
+}
+
+function fmtGap(mins) {
+  if (mins <= 0) return "";
+  const h = Math.floor(mins / 60), m = mins % 60;
+  if (h && m) return `${h}h ${m}m free`;
+  if (h) return `${h}h free`;
+  return `${m}m free`;
+}
+
+// ---------------- header ----------------
+
+function countdownText() {
+  const now = Date.now();
+  if (now >= FESTIVAL_OVER) return "Festival over";
+  if (now >= GATES_OPEN) return "Gates are open";
+  const days = Math.ceil((GATES_OPEN - now) / 86400000);
+  return days === 1 ? "1 day to gates" : `${days} days to gates`;
+}
+
+function tierCounts() {
+  let must = 0, maybe = 0;
+  for (const t of Object.values(plan.picks)) t === "must" ? must++ : maybe++;
+  return { must, maybe };
+}
+
+function headerHtml({ showNav = true } = {}) {
+  const { must, maybe } = tierCounts();
+  const who = user
+    ? `<span class="userrow"><span class="who">${esc(user.displayName || user.email || "")}</span><button class="linkbtn" data-action="signout">Sign out</button></span>`
+    : "";
+  return `
+  <header>
+    <div class="wordmark"><span class="l1">tomorrowland</span><span class="l2">thailand</span></div>
+    <div class="subtitle">Fri 11 to Sun 13 Dec · Wisdom Valley, Pattaya</div>
+    <div class="headrow">
+      <span class="pill static" id="countdown">${esc(countdownText())}</span>
+      <button class="pill must ${ui.tierFilter === "must" ? "on" : ""}" data-action="tierfilter" data-tier="must"><span class="dot must"></span>${must} must see</button>
+      <button class="pill maybe ${ui.tierFilter === "maybe" ? "on" : ""}" data-action="tierfilter" data-tier="maybe"><span class="dot maybe"></span>${maybe} maybe</button>
+      ${who}
+    </div>
+    ${DEMO ? `<span class="demobadge">Demo mode — pretend account, nothing leaves this browser</span>` : ""}
+    ${
+      showNav
+        ? `<nav class="nav">
+      <button data-action="nav" data-view="schedule" class="${ui.view === "schedule" ? "on" : ""}">My schedule</button>
+      <button data-action="nav" data-view="timetable" class="${ui.view === "timetable" ? "on" : ""}">Timetable</button>
+      <button data-action="nav" data-view="share" class="${ui.view === "share" ? "on" : ""}">Share</button>
+    </nav>`
+        : ""
+    }
+    ${
+      showNav && ui.view !== "share"
+        ? `<div class="days">${DAYS.map((d, i) => {
+            const n = allPickedForDay(d.date).length;
+            return `<button data-action="day" data-day="${i}" class="${ui.day === i ? "on" : ""}">${d.label}${n ? `<small>${n} pick${n === 1 ? "" : "s"}</small>` : ""}</button>`;
+          }).join("")}</div>`
+        : ""
+    }
+  </header>`;
+}
+
+function legendHtml() {
+  return `<footer class="legend">
+    <span><i class="sw must"></i>Must see</span>
+    <span><i class="sw maybe"></i>Maybe</span>
+    <span><i class="sw clash"></i>Clash</span>
+    <span><i class="sw tight"></i>Tight connection</span>
+  </footer>`;
+}
+
+// ---------------- My schedule ----------------
+
+function flagsHtml(set, f) {
+  if (!f) return "";
+  const bits = [];
+  for (const c of f.clashes) {
+    bits.push(
+      `<button class="flag clash ${c.loud ? "loud" : ""}" data-action="flag" data-type="clash" data-a="${set.id}" data-b="${c.other.id}">Clash: ${esc(c.other.artist)}</button>`,
+    );
+  }
+  if (f.tight) {
+    const t = f.tight;
+    const before = t.other.startTs >= set.endTs;
+    bits.push(
+      `<button class="flag tight" data-action="flag" data-type="tight" data-a="${set.id}" data-b="${t.other.id}">Tight: ${t.gapMin}m ${before ? "to" : "after"} ${esc(t.other.artist)} at ${esc(STAGE_NAMES[t.other.stage])}</button>`,
+    );
+  }
+  for (const sp of f.splits) {
+    bits.push(
+      `<button class="flag split" data-action="flag" data-type="clash" data-a="${set.id}" data-b="${sp.other.id}">Split with ${esc(sp.other.artist)}${isEarlierSet(set, sp.other) ? ` · leave at ${esc(sp.crossover)}` : ""}</button>`,
+    );
+  }
+  return bits.length ? `<div class="flags">${bits.join("")}</div>` : "";
+}
+
+function scheduleView() {
+  const day = DAYS[ui.day];
+  const picked = pickedSetsForDay(day.date);
+  const allPicked = allPickedForDay(day.date);
+  const flags = computeFlags(allPicked);
+  const clashPairs = new Set();
+  for (const s of allPicked) {
+    for (const c of flags.get(s.id)?.clashes || []) clashPairs.add(pairKey(s.id, c.other.id));
+  }
+  const nClash = clashPairs.size;
+  const nTight = picked.filter((s) => flags.get(s.id)?.tight).length;
+  const summaryBits = [];
+  if (nClash) summaryBits.push(`${nClash} clash${nClash === 1 ? "" : "es"}`);
+  if (nTight) summaryBits.push(`${nTight} tight connection${nTight === 1 ? "" : "s"}`);
+
+  let body = "";
+  if (allPicked.length === 0) {
+    body = `<div class="empty">No picks for ${esc(day.day)} yet.<br><button class="fbtn" data-action="nav" data-view="timetable">Browse the timetable</button></div>`;
+  } else if (picked.length === 0) {
+    body = `<div class="empty">No ${esc(ui.tierFilter)} picks on ${esc(day.day)}.<br><button class="fbtn" data-action="showall">Show all picks</button></div>`;
+  } else {
+    const rows = [];
+    picked.forEach((s, i) => {
+      if (i > 0) {
+        const prev = picked[i - 1];
+        const gap = Math.round((s.startTs - prev.endTs) / 60000);
+        if (gap > 0) rows.push(`<div class="gaprow">${esc(fmtGap(gap))}</div>`);
+      }
+      rows.push(`
+      <div class="setrow t-${plan.picks[s.id]}">
+        <div class="time">${esc(s.start)} to ${esc(s.end)}</div>
+        <div class="main">
+          <div class="artist tap" data-action="artist" data-name="${esc(s.artist)}">${esc(s.artist)}</div>
+          <div class="meta">${esc(STAGE_NAMES[s.stage])} · ${esc(s.genre)}</div>
+          ${flagsHtml(s, flags.get(s.id))}
+        </div>
+      </div>`);
+    });
+    body = rows.join("");
+  }
+
+  return `
+  <section class="card">
+    <div class="cardhead"><h2>${esc(day.day)} ${esc(day.date.slice(8))} Dec</h2><span class="count">${picked.length} pick${picked.length === 1 ? "" : "s"}</span></div>
+    ${summaryBits.length ? `<div class="summary">${esc(summaryBits.join(" · "))}</div>` : ""}
+    ${body}
+  </section>
+  <div class="buffer">
+    <span>Warn when the next stage starts under</span>
+    <span class="opts">${[10, 15, 20, 30]
+      .map(
+        (m) =>
+          `<button data-action="buffer" data-min="${m}" class="${plan.bufferMinutes === m ? "on" : ""}">${m}m</button>`,
+      )
+      .join("")}</span>
+  </div>`;
+}
+
+// ---------------- Timetable ----------------
+
+function filteredSets() {
+  const day = DAYS[ui.day];
+  const q = ui.search.trim().toLowerCase();
+  return SETS.filter((s) => {
+    if (s.date !== day.date) return false;
+    if (q && !s.artist.toLowerCase().includes(q)) return false;
+    if (ui.genres.size && !ui.genres.has(s.genre)) return false;
+    if (ui.stages.size && !ui.stages.has(s.stage)) return false;
+    if (ui.picksOnly && !plan.picks[s.id]) return false;
+    if (ui.tierFilter && plan.picks[s.id] !== ui.tierFilter) return false;
+    return true;
+  });
+}
+
+function activeFilterCount() {
+  return (
+    ui.genres.size +
+    ui.stages.size +
+    (ui.search.trim() ? 1 : 0) +
+    (ui.picksOnly ? 1 : 0) +
+    (ui.tierFilter ? 1 : 0)
+  );
+}
+
+function timetableResultsHtml() {
+  const day = DAYS[ui.day];
+  const sets = filteredSets();
+  const n = activeFilterCount();
+  const dayFlags = computeFlags(allPickedForDay(day.date));
+  let html = `<div class="statusline">${sets.length} set${sets.length === 1 ? "" : "s"} on ${esc(day.day)}${n ? " with filters on" : ""}</div>`;
+  if (!sets.length) {
+    html += `<div class="card"><div class="empty">Nothing matches.<br><button class="fbtn" data-action="clearfilters">Clear filters</button></div></div>`;
+    return html;
+  }
+  for (const stage of STAGES) {
+    const rows = sets.filter((s) => s.stage === stage).sort((a, b) => a.startTs - b.startTs);
+    if (!rows.length) continue;
+    html += `<div class="stagehead">${esc(STAGE_NAMES[stage])}</div><section class="card" style="margin-top:8px">`;
+    html += rows
+      .map((s) => {
+        const tier = plan.picks[s.id];
+        if (!s.pickable) {
+          return `<div class="setrow dimmed"><div class="time">${esc(s.start)} to ${esc(s.end)}</div><div class="main"><div class="artist">Still to be announced</div><div class="meta">${esc(s.genre)}</div></div></div>`;
+        }
+        const clash = dayFlags.get(s.id)?.clashes.length;
+        return `
+        <div class="setrow ${tier ? `t-${tier}` : ""}" data-action="cycle" data-id="${s.id}">
+          <div class="time">${esc(s.start)} to ${esc(s.end)}</div>
+          <div class="main">
+            <div class="artist"><span data-action="artist" data-name="${esc(s.artist)}">${esc(s.artist)}</span>${clash ? `<span class="clashtag">Clash</span>` : ""}</div>
+            <div class="meta">${esc(s.genre)}</div>
+          </div>
+          <span class="tierpill ${tier || ""}">${tier === "must" ? "Must see" : tier === "maybe" ? "Maybe" : "Add"}</span>
+        </div>`;
+      })
+      .join("");
+    html += `</section>`;
+  }
+  return html;
+}
+
+function timetableView() {
+  const n = activeFilterCount();
+  return `
+  <section class="card filters">
+    <input type="search" id="search" placeholder="Search artists" value="${esc(ui.search)}" autocomplete="off">
+    <div class="filterrow">
+      <button class="fbtn" data-action="panel" data-panel="genres">Genres${ui.genres.size ? ` · ${ui.genres.size}` : ""}</button>
+      <button class="fbtn" data-action="panel" data-panel="stages">Stages${ui.stages.size ? ` · ${ui.stages.size}` : ""}</button>
+      <button class="fbtn ${ui.picksOnly ? "on" : ""}" data-action="picksonly">My picks</button>
+      ${n ? `<button class="fbtn" data-action="clearfilters">Clear (${n})</button>` : ""}
+    </div>
+    ${
+      ui.panel === "genres"
+        ? `<div class="chippanel">${GENRES.map((g) => `<button class="chip ${ui.genres.has(g) ? "on" : ""}" data-action="chip" data-kind="genres" data-value="${esc(g)}">${esc(g)}</button>`).join("")}</div>`
+        : ""
+    }
+    ${
+      ui.panel === "stages"
+        ? `<div class="chippanel">${STAGES.map((g) => `<button class="chip ${ui.stages.has(g) ? "on" : ""}" data-action="chip" data-kind="stages" data-value="${esc(g)}">${esc(STAGE_NAMES[g])}</button>`).join("")}</div>`
+        : ""
+    }
+    <div id="tt-results">${timetableResultsHtml()}</div>
+  </section>`;
+}
+
+// ---------------- Share ----------------
+
+function posterCardHtml(dayIdx) {
+  const day = DAYS[dayIdx];
+  const picked = allPickedForDay(day.date);
+  if (!picked.length) return "";
+  const flags = computeFlags(picked);
+  const [d, m] = [day.date.slice(8), day.date.slice(5, 7)];
+  const rows = picked
+    .map((s) => {
+      const f = flags.get(s.id);
+      const bits = [`${esc(STAGE_NAMES[s.stage])} · ${plan.picks[s.id] === "must" ? "Must see" : "Maybe"}`];
+      if (f?.clashes.length) bits.push(`<span class="pclash">· Clash</span>`);
+      const sp = f?.splits.find((x) => isEarlierSet(s, x.other));
+      if (sp) bits.push(`· Split, leave at ${esc(sp.crossover)}`);
+      return `<div class="prow">
+        <span class="pmark ${plan.picks[s.id] === "must" ? "must" : ""}"></span>
+        <span class="ptime">${esc(s.start)} to ${esc(s.end)}</span>
+        <span><span class="partist">${esc(s.artist)}</span><br><span class="pmeta">${bits.join(" ")}</span></span>
+      </div>`;
+    })
+    .join("");
+  return `<div class="poster ${DAY_COLORS[dayIdx]}">
+    <div class="pdate">${d}.${m}.26</div>
+    <div class="pday">${esc(day.day)}</div>
+    <div class="pvenue">Wisdom Valley, Pattaya</div>
+    ${rows}
+  </div>`;
+}
+
+function shareView() {
+  const total = Object.keys(plan.picks).length;
+  if (!total) {
+    return `<section class="card"><div class="cardhead"><h2>Share my schedule</h2></div><div class="empty">Nothing to share yet — pick some sets first.</div></section>`;
+  }
+  return `
+  <section class="card sharecard">
+    <div class="cardhead" style="padding:0 0 6px"><h2>Share my schedule</h2></div>
+    <button class="btn filled" data-action="export-img">Export image</button>
+    <button class="btn outline" data-action="export-ics">Export calendar file</button>
+    <button class="btn outline" data-action="copy-text">${ui.copied ? "Copied" : "Copy as text"}</button>
+  </section>
+  ${DAYS.map((_, i) => posterCardHtml(i)).join("")}`;
+}
+
+// ---------------- sheets ----------------
+
+function openSheet(s) {
+  sheet = s;
+  renderSheet();
+  document.body.style.overflow = "hidden";
+}
+function closeSheet() {
+  sheet = null;
+  $sheet.innerHTML = "";
+  document.body.style.overflow = "";
+}
+
+function initials(name) {
+  return name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0])
+    .join("")
+    .toUpperCase();
+}
+
+function segHtml(setId) {
+  const tier = plan.picks[setId];
+  return `<span class="seg">
+    <button data-action="seg" data-id="${setId}" data-tier="" class="${!tier ? "on-none" : ""}">Not going</button>
+    <button data-action="seg" data-id="${setId}" data-tier="maybe" class="${tier === "maybe" ? "on-maybe" : ""}">Maybe</button>
+    <button data-action="seg" data-id="${setId}" data-tier="must" class="${tier === "must" ? "on-must" : ""}">Must see</button>
+  </span>`;
+}
+
+function artistSheetHtml(name) {
+  const profile = ARTISTS[name] || {};
+  const sets = SETS.filter((s) => s.artist === name).sort((a, b) => a.startTs - b.startTs);
+  const genres = [...new Set(sets.map((s) => s.genre))];
+  const header = profile.photo
+    ? `<div class="photohead"><img src="assets/photos/${esc(profile.photo)}" alt=""></div>`
+    : `<div class="photohead"><div class="initials">${esc(initials(name))}</div></div>`;
+  return `
+  <button class="linkbtn close" data-action="sheet-close">Close</button>
+  ${header}
+  <h3>${esc(name)}</h3>
+  <div class="genrepills">${genres.map((g) => `<span>${esc(g)}</span>`).join("")}</div>
+  ${
+    profile.bio
+      ? `<p class="bio">${esc(profile.bio)}</p>`
+      : `<p class="bio">Bio and photo are on the way for this artist. Their sets are below.</p>`
+  }
+  ${
+    profile.youtubeUrl
+      ? `<a class="watchlink" href="${esc(profile.youtubeUrl)}" target="_blank" rel="noopener">Watch a set${profile.youtubeLabel ? ` — ${esc(profile.youtubeLabel)}` : ""}${profile.youtubeNote ? `<small>${esc(profile.youtubeNote)}</small>` : ""}</a>`
+      : ""
+  }
+  <h4 style="margin:18px 0 4px">Sets this weekend</h4>
+  ${sets
+    .map(
+      (s) => `<div class="setline">
+        <div class="when"><b>${esc(s.day)} · ${esc(s.start)} to ${esc(s.end)}</b>${esc(STAGE_NAMES[s.stage])}</div>
+        ${s.pickable ? segHtml(s.id) : `<span style="color:var(--dim);font-size:13px">Still to be announced</span>`}
+      </div>`,
+    )
+    .join("")}`;
+}
+
+function resolveSheetHtml(aId, bId, type) {
+  const a = SET_BY_ID.get(aId), b = SET_BY_ID.get(bId);
+  const [first, second] = a.startTs <= b.startTs ? [a, b] : [b, a];
+  const key = pairKey(a.id, b.id);
+  const split = plan.splits[key];
+  const overlapMin = Math.round(
+    (Math.min(a.endTs, b.endTs) - Math.max(a.startTs, b.startTs)) / 60000,
+  );
+  const gapMin = Math.round(
+    (Math.max(a.startTs, b.startTs) - Math.min(a.endTs, b.endTs)) / 60000,
+  );
+  const oneMaybe = plan.picks[a.id] === "maybe" || plan.picks[b.id] === "maybe";
+  const line = (s) => `
+    <div class="setline">
+      <div class="when"><b>${esc(s.artist)}</b>${esc(s.day)} · ${esc(s.start)} to ${esc(s.end)} · ${esc(STAGE_NAMES[s.stage])}</div>
+      <span class="tierpill ${plan.picks[s.id] || ""}">${plan.picks[s.id] === "must" ? "Must see" : "Maybe"}</span>
+    </div>`;
+  let actions = "";
+  if (type === "clash") {
+    actions = `
+      <button class="btn filled" data-action="keep" data-id="${first.id}" data-other="${second.id}">Keep ${esc(first.artist)} only</button>
+      <button class="btn outline" data-action="keep" data-id="${second.id}" data-other="${first.id}">Keep ${esc(second.artist)} only</button>
+      ${
+        split
+          ? `<div class="splitbanner">Split planned — see ${esc(first.artist)}, leave at ${esc(split)}, then catch ${esc(second.artist)}.</div>
+             <button class="btn outline" data-action="undosplit" data-a="${a.id}" data-b="${b.id}">Undo the split</button>`
+          : `<button class="btn outline" data-action="split" data-a="${first.id}" data-b="${second.id}">Split them</button>`
+      }`;
+  } else {
+    actions = `
+      <button class="btn filled" data-action="keep" data-id="${first.id}" data-other="${second.id}">Keep ${esc(first.artist)} only</button>
+      <button class="btn outline" data-action="keep" data-id="${second.id}" data-other="${first.id}">Keep ${esc(second.artist)} only</button>
+      <button class="btn outline" data-action="sheet-close">Keep both</button>`;
+  }
+  return `
+  <h3>${type === "clash" ? "These sets clash" : "Tight connection"}</h3>
+  <p class="explain">${
+    type === "clash"
+      ? `They overlap by ${overlapMin} minutes, so you cannot see both in full.${oneMaybe ? " One of them is only a maybe, so this may not matter." : ""}`
+      : `Only ${gapMin} minutes between stages, and your warning is set to ${plan.bufferMinutes} minutes.${oneMaybe ? " One of them is only a maybe, so this may not matter." : ""}`
+  }</p>
+  ${line(first)}${line(second)}
+  ${actions}
+  <button class="btn outline" data-action="sheet-close">Decide later</button>`;
+}
+
+function renderSheet() {
+  if (!sheet) return;
+  const inner =
+    sheet.kind === "artist"
+      ? artistSheetHtml(sheet.name)
+      : resolveSheetHtml(sheet.aId, sheet.bId, sheet.type);
+  $sheet.innerHTML = `<div class="backdrop" id="backdrop"><div class="sheet">${inner}</div></div>`;
+  const bd = document.getElementById("backdrop");
+  let downOnBackdrop = false;
+  bd.addEventListener("pointerdown", (e) => (downOnBackdrop = e.target === bd));
+  bd.addEventListener("click", (e) => {
+    if (e.target === bd && downOnBackdrop) closeSheet();
+  });
+}
+
+// ---------------- exports ----------------
+
+function pickedAllDays() {
+  return DAYS.map((d) => ({ day: d, picked: allPickedForDay(d.date) })).filter(
+    (x) => x.picked.length,
+  );
+}
+
+async function exportImage() {
+  const groups = pickedAllDays();
+  if (!groups.length) return;
+  try {
+    await Promise.all([
+      document.fonts.load('80px Anton'),
+      document.fonts.load('700 34px "Space Grotesk"'),
+      document.fonts.load('34px "Space Grotesk"'),
+    ]);
+  } catch {}
+  const W = 1080, PAD = 56;
+  const rowH = 74, dayHeadH = 150;
+  let H = 340;
+  for (const g of groups) H += dayHeadH + g.picked.length * rowH + 36;
+  const cv = document.createElement("canvas");
+  cv.width = W;
+  cv.height = H;
+  const c = cv.getContext("2d");
+  c.fillStyle = "#f5efe0";
+  c.fillRect(0, 0, W, H);
+  c.fillStyle = "#111111";
+  c.font = "58px Anton";
+  c.fillText("TOMORROWLAND", PAD, 96);
+  c.fillStyle = "#118f64";
+  c.fillText("THAILAND", PAD, 158);
+  c.fillStyle = "#111111";
+  c.font = "86px Anton";
+  c.fillText(scheduleTitle().toUpperCase(), PAD, 262);
+  c.fillStyle = "#5c5648";
+  c.font = '30px "Space Grotesk"';
+  c.fillText("Fri 11 to Sun 13 Dec · Wisdom Valley, Pattaya", PAD, 306);
+
+  let y = 340;
+  const dayColors = { Friday: "#2ee6a8", Saturday: "#ffb340", Sunday: "#ff7ab8" };
+  for (const { day, picked } of groups) {
+    const flags = computeFlags(picked);
+    const blockH = dayHeadH + picked.length * rowH;
+    c.fillStyle = dayColors[day.day];
+    c.beginPath();
+    c.roundRect(PAD, y, W - PAD * 2, blockH, 24);
+    c.fill();
+    c.fillStyle = "#111111";
+    c.font = '700 26px "Space Grotesk"';
+    c.fillText(`${day.date.slice(8)}.${day.date.slice(5, 7)}.26`, PAD + 32, y + 48);
+    c.font = "54px Anton";
+    c.fillText(day.day.toUpperCase(), PAD + 32, y + 106);
+    c.font = '26px "Space Grotesk"';
+    c.globalAlpha = 0.75;
+    c.fillText("Wisdom Valley, Pattaya", PAD + 32, y + 140);
+    c.globalAlpha = 1;
+    let ry = y + dayHeadH;
+    for (const s of picked) {
+      const f = flags.get(s.id);
+      c.beginPath();
+      c.arc(PAD + 44, ry + 30, 11, 0, Math.PI * 2);
+      if (plan.picks[s.id] === "must") {
+        c.fillStyle = "#111111";
+        c.fill();
+      } else {
+        c.lineWidth = 3;
+        c.strokeStyle = "#111111";
+        c.stroke();
+      }
+      c.fillStyle = "#111111";
+      c.font = '700 30px "Space Grotesk"';
+      c.fillText(`${s.start} to ${s.end}`, PAD + 72, ry + 44);
+      const metaBits = [
+        `${STAGE_NAMES[s.stage]} · ${plan.picks[s.id] === "must" ? "Must see" : "Maybe"}`,
+      ];
+      if (f?.clashes.length) metaBits.push("Clash");
+      const sp = f?.splits.find((x) => isEarlierSet(s, x.other));
+      if (sp) metaBits.push(`Split, leave at ${sp.crossover}`);
+      // Artist on the first line, meta underneath (same as the poster
+      // cards in the app), so nothing important is squeezed off.
+      c.font = '700 34px "Space Grotesk"';
+      let artist = s.artist;
+      const maxArtistW = W - PAD * 2 - 330 - 24;
+      while (artist.length > 4 && c.measureText(artist).width > maxArtistW) {
+        artist = artist.slice(0, -2);
+      }
+      if (artist !== s.artist) artist = artist.trimEnd() + "…";
+      c.fillText(artist, PAD + 330, ry + 32);
+      c.font = '24px "Space Grotesk"';
+      c.globalAlpha = 0.8;
+      let meta = metaBits.join(" · ");
+      const maxMetaW = W - PAD * 2 - 330 - 24;
+      while (meta.length > 4 && c.measureText(meta).width > maxMetaW) {
+        meta = meta.slice(0, -2);
+      }
+      if (meta !== metaBits.join(" · ")) meta = meta.trimEnd() + "…";
+      c.fillText(meta, PAD + 330, ry + 62);
+      c.globalAlpha = 1;
+      ry += rowH;
+    }
+    y += blockH + 36;
+  }
+
+  const blob = await new Promise((r) => cv.toBlob(r, "image/png"));
+  const file = new File([blob], "tomorrowland-thailand-my-schedule.png", { type: "image/png" });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file] });
+      return;
+    } catch (e) {
+      if (e && e.name === "AbortError") return;
+    }
+  }
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = file.name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+function exportIcs() {
+  const dt = (ts) =>
+    new Date(ts).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+  const escIcs = (s) =>
+    String(s).replaceAll("\\", "\\\\").replaceAll(";", "\\;").replaceAll(",", "\\,").replaceAll("\n", "\\n");
+  const events = [];
+  for (const s of SETS) {
+    const tier = plan.picks[s.id];
+    if (!tier) continue;
+    events.push(
+      [
+        "BEGIN:VEVENT",
+        `UID:set-${s.id}@tomorrowland-th`,
+        `DTSTAMP:${dt(Date.now())}`,
+        `DTSTART:${dt(s.startTs)}`,
+        `DTEND:${dt(s.endTs)}`,
+        `SUMMARY:${escIcs(s.artist)}`,
+        `LOCATION:${escIcs(`${STAGE_NAMES[s.stage]}, Wisdom Valley, Pattaya`)}`,
+        `DESCRIPTION:${escIcs(`${tier} · ${s.genre} · Tomorrowland Thailand 2026`)}`,
+        "END:VEVENT",
+      ].join("\r\n"),
+    );
+  }
+  const ics = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Tomorrowland Thailand Planner//EN", ...events, "END:VCALENDAR"].join("\r\n");
+  const url = URL.createObjectURL(new Blob([ics], { type: "text/calendar" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "tomorrowland-thailand-schedule.ics";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+async function copyText() {
+  const lines = ["Tomorrowland Thailand 2026 · My schedule", ""];
+  for (const { day, picked } of pickedAllDays()) {
+    lines.push(`${day.day} ${day.date.slice(8)} Dec`);
+    for (const s of picked) {
+      lines.push(
+        `${s.start} to ${s.end} · ${s.artist} · ${STAGE_NAMES[s.stage]} · ${plan.picks[s.id] === "must" ? "must see" : "maybe"}`,
+      );
+    }
+    lines.push("");
+  }
+  const text = lines.join("\n").trim();
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+  }
+  ui.copied = true;
+  render();
+  setTimeout(() => {
+    ui.copied = false;
+    render();
+  }, 2000);
+}
+
+// ---------------- screens & render ----------------
+
+let mode = "loading"; // loading | setup | app | error
+let signInFn = async () => {};
+let signOutFn = async () => {};
+
+function wordmarkBlock() {
+  return `<div class="wordmark"><span class="l1">tomorrowland</span><span class="l2">thailand</span></div>
+  <div class="subtitle">Fri 11 to Sun 13 Dec · Wisdom Valley, Pattaya</div>`;
+}
+
+function render() {
+  const scrollY = window.scrollY;
+  if (mode === "loading") {
+    $app.innerHTML = `<div class="boot">Loading…</div>`;
+    return;
+  }
+  if (mode === "setup") {
+    $app.innerHTML = `<div class="center">${wordmarkBlock()}
+      <p class="signin-note"><b>Setup isn't finished yet.</b><br>The Firebase config still holds placeholder values, so sign-in can't start. Dan: paste the real firebaseConfig into config.js (see the README), then reload.</p></div>`;
+    return;
+  }
+  if (mode === "error") {
+    $app.innerHTML = `<div class="center">${wordmarkBlock()}
+      <p class="signin-note"><b>Something went wrong starting the app.</b><br>Check the connection and reload. Your saved plan is untouched.</p></div>`;
+    return;
+  }
+  if (!user) {
+    $app.innerHTML = `<div class="center">${wordmarkBlock()}
+      <p class="signin-note">Plan your sets for the weekend. Your plan is private — only you can see it.</p>
+      <button class="googlebtn" data-action="signin">
+        <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.6-.4-3.9z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.3-2.3 4.3-4.1 5.6l6.2 5.2C36.9 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z"/></svg>
+        Sign in with Google</button>
+      ${DEMO ? `<p class="signin-note">Demo mode: the button signs you in as a pretend user.</p>` : ""}
+    </div>`;
+    return;
+  }
+  const view =
+    ui.view === "schedule" ? scheduleView() : ui.view === "timetable" ? timetableView() : shareView();
+  $app.innerHTML = headerHtml() + view + legendHtml();
+  window.scrollTo(0, scrollY);
+}
+
+// ---------------- events ----------------
+
+document.addEventListener("click", (e) => {
+  const el = e.target.closest("[data-action]");
+  if (!el) return;
+  const a = el.dataset.action;
+  if (a === "signin") signInFn();
+  else if (a === "signout") signOutFn();
+  else if (a === "nav") { ui.view = el.dataset.view; render(); window.scrollTo(0, 0); }
+  else if (a === "day") { ui.day = Number(el.dataset.day); render(); }
+  else if (a === "tierfilter") {
+    const t = el.dataset.tier;
+    ui.tierFilter = ui.tierFilter === t ? null : t;
+    render();
+  }
+  else if (a === "showall") { ui.tierFilter = null; render(); }
+  else if (a === "cycle") cyclePick(Number(el.dataset.id));
+  else if (a === "artist") { e.stopPropagation(); openSheet({ kind: "artist", name: el.dataset.name }); }
+  else if (a === "flag") openSheet({ kind: "resolve", aId: Number(el.dataset.a), bId: Number(el.dataset.b), type: el.dataset.type });
+  else if (a === "buffer") mutate((p) => (p.bufferMinutes = Number(el.dataset.min)));
+  else if (a === "panel") { ui.panel = ui.panel === el.dataset.panel ? null : el.dataset.panel; render(); }
+  else if (a === "picksonly") { ui.picksOnly = !ui.picksOnly; render(); }
+  else if (a === "chip") {
+    const set = el.dataset.kind === "genres" ? ui.genres : ui.stages;
+    set.has(el.dataset.value) ? set.delete(el.dataset.value) : set.add(el.dataset.value);
+    render();
+  }
+  else if (a === "clearfilters") {
+    ui.genres.clear(); ui.stages.clear(); ui.search = ""; ui.picksOnly = false; ui.tierFilter = null;
+    render();
+  }
+  else if (a === "seg") setTier(Number(el.dataset.id), el.dataset.tier || null);
+  else if (a === "keep") { setTier(Number(el.dataset.other), null); closeSheet(); }
+  else if (a === "split") {
+    const A = SET_BY_ID.get(Number(el.dataset.a)), B = SET_BY_ID.get(Number(el.dataset.b));
+    mutate((p) => (p.splits[pairKey(A.id, B.id)] = B.start));
+    closeSheet();
+  }
+  else if (a === "undosplit") {
+    mutate((p) => delete p.splits[pairKey(Number(el.dataset.a), Number(el.dataset.b))]);
+    closeSheet();
+  }
+  else if (a === "sheet-close") closeSheet();
+  else if (a === "export-img") exportImage();
+  else if (a === "export-ics") exportIcs();
+  else if (a === "copy-text") copyText();
+  // Re-render an open sheet after in-sheet plan changes.
+  if (sheet && ["seg", "keep", "split", "undosplit"].includes(a)) renderSheet();
+});
+
+document.addEventListener("input", (e) => {
+  if (e.target.id === "search") {
+    ui.search = e.target.value;
+    const results = document.getElementById("tt-results");
+    if (results) results.innerHTML = timetableResultsHtml();
+  }
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && sheet) closeSheet();
+});
+
+setInterval(() => {
+  const cd = document.getElementById("countdown");
+  if (cd) cd.textContent = countdownText();
+}, 60000);
+
+// ---------------- backends ----------------
+
+function startDemo() {
+  mode = "app";
+  const KEY = "tml-demo-plan";
+  let signedOut = false;
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw) plan = { ...emptyPlan(), ...JSON.parse(raw) };
+  } catch {}
+  user = { uid: "demo-user", displayName: "Dan Palma", email: "demo@example.com" };
+  savePlan = async (p) => {
+    try { localStorage.setItem(KEY, JSON.stringify(p)); } catch {}
+  };
+  signInFn = async () => {
+    signedOut = false;
+    user = { uid: "demo-user", displayName: "Dan Palma", email: "demo@example.com" };
+    render();
+  };
+  signOutFn = async () => {
+    signedOut = true;
+    user = null;
+    render();
+  };
+  void signedOut;
+  render();
+}
+
+async function startFirebase() {
+  const FB = "https://www.gstatic.com/firebasejs/10.12.5";
+  const [{ initializeApp }, authMod, fsMod] = await Promise.all([
+    import(`${FB}/firebase-app.js`),
+    import(`${FB}/firebase-auth.js`),
+    import(`${FB}/firebase-firestore.js`),
+  ]);
+  const app = initializeApp(firebaseConfig);
+  const auth = authMod.getAuth(app);
+  const db = fsMod.getFirestore(app);
+  signInFn = () =>
+    authMod.signInWithPopup(auth, new authMod.GoogleAuthProvider()).catch(() =>
+      toast("Sign-in didn't complete."),
+    );
+  signOutFn = () => authMod.signOut(auth);
+  authMod.onAuthStateChanged(auth, (u) => {
+    mode = "app";
+    if (!u) {
+      user = null;
+      plan = emptyPlan();
+      render();
+      return;
+    }
+    user = { uid: u.uid, displayName: u.displayName, email: u.email };
+    const ref = fsMod.doc(db, "users", u.uid);
+    savePlan = async (p) => {
+      await fsMod.setDoc(ref, p);
+    };
+    fsMod.onSnapshot(
+      ref,
+      (snap) => {
+        const d = snap.exists() ? snap.data() : {};
+        const remote = {
+          picks: d.picks || {},
+          splits: d.splits || {},
+          bufferMinutes: d.bufferMinutes || 15,
+        };
+        if (JSON.stringify(remote) !== JSON.stringify(plan)) {
+          plan = remote;
+        }
+        render();
+      },
+      () => toast("Couldn't load your plan — check your connection."),
+    );
+    render();
+  });
+}
+
+// ---------------- boot ----------------
+
+if (DEMO) {
+  startDemo();
+} else if (configIsPlaceholder()) {
+  mode = "setup";
+  render();
+} else {
+  startFirebase().catch(() => {
+    mode = "error";
+    render();
+  });
+}

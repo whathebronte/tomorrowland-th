@@ -1,0 +1,42 @@
+rules_version = '2';
+
+// Who can see or change what in the Tomorrowland Thailand planner.
+//
+// Plans are PRIVATE. Every signed-in person has exactly one document:
+//
+//   users/{uid}   That person's own plan: their picks, splits and
+//                 tight-connection buffer. Only that person can read
+//                 or write it. There is no shared or group view, and
+//                 nobody can list the users collection, so nobody can
+//                 even see who else uses the app.
+//
+// Everything else in the database is denied to everyone.
+//
+// Nothing here expires (unlike Firebase "test mode" rules, which lock
+// after 30 days).
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isMe(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    // One private plan per person, keyed by their own uid.
+    match /users/{uid} {
+      allow read: if isMe(uid);
+      allow create, update: if isMe(uid)
+        && request.resource.data.keys().hasOnly(['picks', 'splits', 'bufferMinutes']);
+      allow delete: if isMe(uid);
+    }
+
+    // Everything else: no access at all.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
