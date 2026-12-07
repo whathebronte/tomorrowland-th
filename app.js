@@ -988,12 +988,21 @@ document.addEventListener("click", (e) => {
   else if (a === "genre-parent") {
     const id = el.dataset.family;
     if (ui.genreFamily === id && !ui.genreSub) ui.genreFamily = null;
-    else { ui.genreFamily = id; ui.genreSub = null; }
+    else {
+      // One tap into a parent lands on the whole family, sub-row open.
+      ui.genreFamily = id; ui.genreSub = null;
+      if (GENRE_FAMILY_BY_ID.get(id).genres.length > 1) ui.genreExpanded = id;
+    }
     render();
   }
   else if (a === "genre-expand") {
     const id = el.dataset.family;
-    ui.genreExpanded = ui.genreExpanded === id ? null : id;
+    if (ui.genreExpanded === id) ui.genreExpanded = null;
+    else {
+      // Opening a family that is not selected lands on the whole family too.
+      ui.genreExpanded = id;
+      if (ui.genreFamily !== id) { ui.genreFamily = id; ui.genreSub = null; }
+    }
     render();
   }
   else if (a === "genre-sub") {
