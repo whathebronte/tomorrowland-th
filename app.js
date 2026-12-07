@@ -465,19 +465,23 @@ function genrePanelHtml() {
   return html;
 }
 
-function timetableView() {
+function groupbarHtml() {
   const n = activeFilterCount();
-  return `
-  <section class="card filters">
-    <input type="search" id="search" placeholder="Search artists" value="${esc(ui.search)}" autocomplete="off">
-    <div class="groupbar">
+  return `<div class="groupbar" id="tt-groupbar">
       <div class="segmented">
         <button class="fseg ${ui.panel === "genres" ? "on" : ""}" data-action="panel" data-panel="genres">Genres</button>
         <button class="fseg ${ui.panel === "stages" ? "on" : ""}" data-action="panel" data-panel="stages">Stages</button>
         <button class="fseg ${ui.picksOnly ? "on" : ""}" data-action="picksonly">My picks</button>
       </div>
       ${n ? `<button class="clearbtn" data-action="clearfilters">Clear</button>` : ""}
-    </div>
+    </div>`;
+}
+
+function timetableView() {
+  return `
+  <section class="card filters">
+    <input type="search" id="search" placeholder="Search artists" value="${esc(ui.search)}" autocomplete="off">
+    ${groupbarHtml()}
     ${ui.panel === "genres" ? genrePanelHtml() : ""}
     ${
       ui.panel === "stages"
@@ -1333,6 +1337,11 @@ document.addEventListener("input", (e) => {
     ui.search = e.target.value;
     const results = document.getElementById("tt-results");
     if (results) results.innerHTML = timetableResultsHtml();
+    // The results line reports the search as a filter; keep the Clear
+    // button in the group bar in step with it (it lives outside the
+    // results block, so it does not refresh with it otherwise).
+    const gb = document.getElementById("tt-groupbar");
+    if (gb) gb.outerHTML = groupbarHtml();
   }
 });
 
