@@ -333,7 +333,7 @@ function scheduleView() {
         if (gap > 0) rows.push(`<div class="gaprow">${esc(fmtGap(gap))}</div>`);
       }
       rows.push(`
-      <div class="setrow t-${plan.picks[s.id]}">
+      <div class="setrow t-${plan.picks[s.id]}" data-action="artist" data-name="${esc(s.artist)}">
         <div class="time">${esc(s.start)} to ${esc(s.end)}</div>
         <div class="main">
           <div class="artist tap" data-action="artist" data-name="${esc(s.artist)}">${esc(s.artist)}</div>
