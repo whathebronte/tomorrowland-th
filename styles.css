@@ -98,6 +98,23 @@ button { font: inherit; color: inherit; cursor: pointer; }
   font-weight: 600;
 }
 .pill.static { cursor: default; }
+/* The three counter pills always share one line: at phone widths they
+   step down in type and padding instead of the last pill wrapping onto
+   a row of its own. Wider screens keep the original sizing. The user
+   row beside them still wraps beneath as one whole piece. */
+.headrow .pill { white-space: nowrap; }
+@media (max-width: 430px) {
+  .headrow { gap: 6px; }
+  .headrow .pill { font-size: 13px; padding: 5px 10px; }
+}
+@media (max-width: 370px) {
+  .headrow { gap: 5px; }
+  .headrow .pill { font-size: 12px; padding: 5px 8px; }
+  .headrow .pill .dot { margin-right: 4px; }
+}
+@media (max-width: 330px) {
+  .headrow .pill { font-size: 11px; padding: 4px 7px; }
+}
 .pill.must.on { background: var(--must-bg); color: var(--must-dark); border-color: transparent; }
 .pill.maybe.on { background: var(--maybe-bg); color: var(--maybe-dark); border-color: transparent; }
 .pill .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
