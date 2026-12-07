@@ -671,10 +671,11 @@ function renderSheet() {
 // and are always clamped inside the viewport. The tour closes with
 // Done (finished) or Skip, and either way it is not shown again.
 //
-// One step per tab, three steps total. Each step runs on first
-// arrival at its own tab and points at that tab's main action.
-// The share step waits until there is an export button to point
-// at, which needs at least one pick.
+// Four steps total: one each for My schedule and Share, and two
+// for the Timetable, shown back to back as one sequence. Each
+// tab's guide runs on first arrival at that tab and points at
+// that tab's main actions. The share step waits until there is
+// an export button to point at, which needs at least one pick.
 
 const GUIDE_MARGIN = 16;
 const GUIDE_GAP = 14;
@@ -695,6 +696,11 @@ const TIMETABLE_GUIDE = [
   {
     targets: [".tierpill", '[data-action="panel"][data-panel="genres"]'],
     text: "Add sets with the pill, and filter by genre and stages.",
+  },
+  {
+    // The set card body: tapping it opens the artist sheet.
+    targets: ['.setrow[data-action="artist"]', ".setrow", ".card"],
+    text: "Tap an artist to see their details and watch a set.",
   },
 ];
 
