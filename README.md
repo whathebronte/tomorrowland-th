@@ -5,12 +5,13 @@ Fri 11 to Sun 13 Dec 2026, Wisdom Valley, Pattaya. Modelled on Dan's
 Muse space of the same name: browse the full timetable, mark sets as
 **must see** or **maybe**, get warned about clashes and tight stage
 changes, resolve clashes (keep one, or split a pair), and export your
-schedule as a poster image, a calendar file, or plain text.
+schedule as a story-format image (1080 x 1920), a calendar file, or
+plain text.
 
 **Plans are private.** You sign in with Google, and your plan is yours
 alone: it lives in a single Firestore document that only your account
 can read or write. There is no shared or group view. The exported
-poster heading carries your own first name (e.g. "Dan's Schedule").
+image heading carries your own first name (e.g. "Dan's Schedule").
 
 The app is a plain static site (no build step) hosted on GitHub Pages,
 with Firebase Auth + Firestore as the backend — the same pattern as

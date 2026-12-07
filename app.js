@@ -590,6 +590,12 @@ function pickedAllDays() {
   );
 }
 
+// The one schedule-image export: a 1080 x 1920 story canvas (9:16).
+// The layout is fitted to the fixed canvas, never stretched: the
+// whole plan is measured first, then day headers, row heights and
+// type scale together so all three days land inside the 1920px.
+// Short plans scale up and spread the leftover space between the
+// day blocks; long plans step the type down so no row is clipped.
 async function exportImage() {
   const groups = pickedAllDays();
   if (!groups.length) return;
@@ -600,51 +606,118 @@ async function exportImage() {
       document.fonts.load('34px "Space Grotesk"'),
     ]);
   } catch {}
-  const W = 1080, PAD = 56;
-  const rowH = 74, dayHeadH = 150;
-  let H = 340;
-  for (const g of groups) H += dayHeadH + g.picked.length * rowH + 36;
+  const W = 1080, H = 1920, PAD = 64;
   const cv = document.createElement("canvas");
   cv.width = W;
   cv.height = H;
   const c = cv.getContext("2d");
   c.fillStyle = "#f5efe0";
   c.fillRect(0, 0, W, H);
-  c.fillStyle = "#111111";
-  c.font = "58px Anton";
-  c.fillText("TOMORROWLAND", PAD, 96);
-  c.fillStyle = "#118f64";
-  c.fillText("THAILAND", PAD, 158);
-  c.fillStyle = "#111111";
-  c.font = "86px Anton";
-  c.fillText(scheduleTitle().toUpperCase(), PAD, 262);
-  c.fillStyle = "#5c5648";
-  c.font = '30px "Space Grotesk"';
-  c.fillText("Fri 11 to Sun 13 Dec · Wisdom Valley, Pattaya", PAD, 306);
 
-  let y = 340;
+  // Shrink a font size until the text fits maxW (floor minSize).
+  const fitFont = (text, weight, family, startSize, minSize, maxW) => {
+    let size = startSize;
+    c.font = `${weight} ${size}px ${family}`;
+    while (size > minSize && c.measureText(text).width > maxW) {
+      size -= 2;
+      c.font = `${weight} ${size}px ${family}`;
+    }
+    return size;
+  };
+  // Ellipsis-truncate text to maxW under the current font.
+  const fitText = (text, maxW) => {
+    let t = text;
+    while (t.length > 4 && c.measureText(t).width > maxW) t = t.slice(0, -2);
+    return t === text ? t : t.trimEnd() + "…";
+  };
+
+  // Header: wordmark, personalised title, subtitle.
+  c.fillStyle = "#111111";
+  c.font = "62px Anton";
+  c.fillText("TOMORROWLAND", PAD, 104);
+  c.fillStyle = "#118f64";
+  c.fillText("THAILAND", PAD, 168);
+  c.fillStyle = "#111111";
+  const title = scheduleTitle().toUpperCase();
+  fitFont(title, "", "Anton", 100, 52, W - PAD * 2);
+  c.fillText(title, PAD, 282);
+  c.fillStyle = "#5c5648";
+  c.font = '32px "Space Grotesk"';
+  c.fillText("Fri 11 to Sun 13 Dec · Wisdom Valley, Pattaya", PAD, 330);
+
+  // Fit the day blocks into the space under the header.
+  const top = 372, bottom = H - 56;
+  const avail = bottom - top;
+  const totalRows = groups.reduce((n, g) => n + g.picked.length, 0);
+  const baseHead = 132, baseRow = 80, baseGap = 28;
+  const natural =
+    groups.length * baseHead + totalRows * baseRow + baseGap * (groups.length - 1);
+  const s = avail / natural;
+  const k = Math.min(s, 1.35); // scale up gently; leftover is spread below
+  let dayHead = baseHead * k, rowH = baseRow * k, gap = baseGap * Math.min(s, 1);
+  let used = groups.length * dayHead + totalRows * rowH + gap * (groups.length - 1);
+  let leftover = avail - used;
+  if (leftover > 0) {
+    if (groups.length > 1) {
+      const add = (leftover * 0.4) / (groups.length - 1);
+      gap += add;
+      leftover -= add * (groups.length - 1);
+    }
+    dayHead += (leftover * 0.3) / groups.length;
+    if (totalRows) rowH += (leftover * 0.7) / totalRows;
+    else dayHead += leftover / groups.length;
+  }
+  // Caps: a short plan must not stretch its headers or rows without
+  // limit. Anything past the caps is split above and below the blocks,
+  // so the content sits centred instead of pulled apart.
+  let centrePad = 0;
+  if (dayHead > 200) {
+    centrePad += (dayHead - 200) * groups.length;
+    dayHead = 200;
+  }
+  if (rowH > 160) {
+    centrePad += (rowH - 160) * totalRows;
+    rowH = 160;
+  }
+
+  // Type derived from the fitted row height, so the two text lines of
+  // a row always sit inside the row, whatever the plan size.
+  const block = rowH - 10;
+  const artistSize = Math.min(38, block * 0.56);
+  const metaSize = Math.min(28, block * 0.38);
+  const textBlockH = artistSize + 8 + metaSize;
+  const dateSize = Math.max(18, Math.min(28, dayHead * 0.19));
+  const daySize = Math.max(32, Math.min(58, dayHead * 0.36));
+  const venueSize = Math.max(18, Math.min(28, dayHead * 0.19));
+  const markerR = Math.max(9, Math.min(15, rowH * 0.16));
+  const artistX = PAD + 352;
+  const timeX = PAD + 72;
+
+  let y = top + centrePad / 2;
   const dayColors = { Friday: "#2ee6a8", Saturday: "#ffb340", Sunday: "#ff7ab8" };
   for (const { day, picked } of groups) {
     const flags = computeFlags(picked);
-    const blockH = dayHeadH + picked.length * rowH;
+    const blockH = dayHead + picked.length * rowH;
     c.fillStyle = dayColors[day.day];
     c.beginPath();
     c.roundRect(PAD, y, W - PAD * 2, blockH, 24);
     c.fill();
     c.fillStyle = "#111111";
-    c.font = '700 26px "Space Grotesk"';
-    c.fillText(`${day.date.slice(8)}.${day.date.slice(5, 7)}.26`, PAD + 32, y + 48);
-    c.font = "54px Anton";
-    c.fillText(day.day.toUpperCase(), PAD + 32, y + 106);
-    c.font = '26px "Space Grotesk"';
+    c.font = `700 ${dateSize}px "Space Grotesk"`;
+    c.fillText(`${day.date.slice(8)}.${day.date.slice(5, 7)}.26`, PAD + 32, y + dayHead * 0.26);
+    c.font = `${daySize}px Anton`;
+    c.fillText(day.day.toUpperCase(), PAD + 32, y + dayHead * 0.7);
+    c.font = `${venueSize}px "Space Grotesk"`;
     c.globalAlpha = 0.75;
-    c.fillText("Wisdom Valley, Pattaya", PAD + 32, y + 140);
+    c.fillText("Wisdom Valley, Pattaya", PAD + 32, y + dayHead * 0.9);
     c.globalAlpha = 1;
-    let ry = y + dayHeadH;
+    let ry = y + dayHead;
     for (const s of picked) {
       const f = flags.get(s.id);
+      const topOff = (rowH - textBlockH) / 2;
+      const artistBase = ry + topOff + artistSize * 0.82;
       c.beginPath();
-      c.arc(PAD + 44, ry + 30, 11, 0, Math.PI * 2);
+      c.arc(PAD + 40, ry + topOff + artistSize * 0.45, markerR, 0, Math.PI * 2);
       if (plan.picks[s.id] === "must") {
         c.fillStyle = "#111111";
         c.fill();
@@ -654,8 +727,9 @@ async function exportImage() {
         c.stroke();
       }
       c.fillStyle = "#111111";
-      c.font = '700 30px "Space Grotesk"';
-      c.fillText(`${s.start} to ${s.end}`, PAD + 72, ry + 44);
+      const timeText = `${s.start} to ${s.end}`;
+      fitFont(timeText, "700", '"Space Grotesk"', Math.min(36, Math.max(22, artistSize)), 18, artistX - timeX - 18);
+      c.fillText(timeText, timeX, artistBase);
       const metaBits = [
         `${STAGE_NAMES[s.stage]} · ${plan.picks[s.id] === "must" ? "Must see" : "Maybe"}`,
       ];
@@ -664,31 +738,20 @@ async function exportImage() {
       if (sp) metaBits.push(`Split, leave at ${sp.crossover}`);
       // Artist on the first line, meta underneath (same as the poster
       // cards in the app), so nothing important is squeezed off.
-      c.font = '700 34px "Space Grotesk"';
-      let artist = s.artist;
-      const maxArtistW = W - PAD * 2 - 330 - 24;
-      while (artist.length > 4 && c.measureText(artist).width > maxArtistW) {
-        artist = artist.slice(0, -2);
-      }
-      if (artist !== s.artist) artist = artist.trimEnd() + "…";
-      c.fillText(artist, PAD + 330, ry + 32);
-      c.font = '24px "Space Grotesk"';
+      const maxTextW = W - PAD - artistX - 16;
+      c.font = `700 ${artistSize}px "Space Grotesk"`;
+      c.fillText(fitText(s.artist, maxTextW), artistX, artistBase);
+      c.font = `${metaSize}px "Space Grotesk"`;
       c.globalAlpha = 0.8;
-      let meta = metaBits.join(" · ");
-      const maxMetaW = W - PAD * 2 - 330 - 24;
-      while (meta.length > 4 && c.measureText(meta).width > maxMetaW) {
-        meta = meta.slice(0, -2);
-      }
-      if (meta !== metaBits.join(" · ")) meta = meta.trimEnd() + "…";
-      c.fillText(meta, PAD + 330, ry + 62);
+      c.fillText(fitText(metaBits.join(" · "), maxTextW), artistX, artistBase + 8 + metaSize * 0.85);
       c.globalAlpha = 1;
       ry += rowH;
     }
-    y += blockH + 36;
+    y += blockH + gap;
   }
 
   const blob = await new Promise((r) => cv.toBlob(r, "image/png"));
-  const file = new File([blob], "tomorrowland-thailand-my-schedule.png", { type: "image/png" });
+  const file = new File([blob], "tomorrowland-thailand-my-schedule-story.png", { type: "image/png" });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try {
       await navigator.share({ files: [file] });
