@@ -140,6 +140,7 @@ button { font: inherit; cursor: pointer; }
 .setrow .main { flex: 1; min-width: 0; }
 .setrow .artist { font-weight: 700; font-size: 16px; }
 .setrow .artist.tap { cursor: pointer; }
+.setrow[data-action] { cursor: pointer; }
 .setrow .meta { color: var(--dim); font-size: 13px; margin-top: 1px; }
 .setrow.t-must { background: var(--must-bg); }
 .setrow.t-maybe { background: var(--maybe-bg); }

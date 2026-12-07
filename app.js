@@ -371,13 +371,13 @@ function timetableResultsHtml() {
         }
         const clash = dayFlags.get(s.id)?.clashes.length;
         return `
-        <div class="setrow ${tier ? `t-${tier}` : ""}" data-action="cycle" data-id="${s.id}">
+        <div class="setrow ${tier ? `t-${tier}` : ""}" data-action="artist" data-name="${esc(s.artist)}">
           <div class="time">${esc(s.start)} to ${esc(s.end)}</div>
           <div class="main">
             <div class="artist"><span data-action="artist" data-name="${esc(s.artist)}">${esc(s.artist)}</span>${clash ? `<span class="clashtag">Clash</span>` : ""}</div>
             <div class="meta">${esc(s.genre)}</div>
           </div>
-          <span class="tierpill ${tier || ""}">${tier === "must" ? "Must see" : tier === "maybe" ? "Maybe" : "Add"}</span>
+          <button type="button" class="tierpill ${tier || ""}" data-action="cycle" data-id="${s.id}">${tier === "must" ? "Must see" : tier === "maybe" ? "Maybe" : "Add"}</button>
         </div>`;
       })
       .join("");
@@ -898,7 +898,7 @@ document.addEventListener("click", (e) => {
     render();
   }
   else if (a === "showall") { ui.tierFilter = null; render(); }
-  else if (a === "cycle") cyclePick(Number(el.dataset.id));
+  else if (a === "cycle") { e.stopPropagation(); cyclePick(Number(el.dataset.id)); }
   else if (a === "artist") { e.stopPropagation(); openSheet({ kind: "artist", name: el.dataset.name }); }
   else if (a === "flag") openSheet({ kind: "resolve", aId: Number(el.dataset.a), bId: Number(el.dataset.b), type: el.dataset.type });
   else if (a === "buffer") mutate((p) => (p.bufferMinutes = Number(el.dataset.min)));
