@@ -304,8 +304,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
   font-size: 16px; font-weight: 600; color: #1c1a15;
 }
 .signin-gbtn svg { width: 20px; height: 20px; flex: none; }
-.signin-byline { margin: 16px 0 0; text-align: center; font-size: 12px; color: #a39c8a; }
-.signin-byline a { color: #6f6a5c; text-decoration: none; font-weight: 500; }
+.signin-byline, .byline { margin: 16px 0 0; text-align: center; font-size: 12px; color: #a39c8a; }
+.signin-byline a, .byline a { color: #6f6a5c; text-decoration: none; font-weight: 500; }
 .signin-demo { margin: 12px 0 0; text-align: center; font-size: 13px; color: var(--dim); }
 
 /* ---------- sheets ---------- */

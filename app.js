@@ -281,6 +281,12 @@ function accountFooterHtml() {
   return `<footer class="accountfoot">Signed in as ${esc(user.displayName || user.email || "")} · <button class="linkbtn" data-action="signout">Sign out</button></footer>`;
 }
 
+// Attribution byline, same wording and treatment as the sign-in page's,
+// shown at the foot of every signed-in view.
+function bylineHtml() {
+  return `<p class="byline">by <a href="https://danilpalma.com">danil palma</a></p>`;
+}
+
 // ---------------- My schedule ----------------
 
 function flagsHtml(set, f) {
@@ -1232,7 +1238,11 @@ function render() {
   const view =
     ui.view === "schedule" ? scheduleView() : ui.view === "timetable" ? timetableView() : shareView();
   $app.innerHTML =
-    headerHtml() + view + legendHtml() + (ui.view === "share" ? accountFooterHtml() : "");
+    headerHtml() +
+    view +
+    legendHtml() +
+    (ui.view === "share" ? accountFooterHtml() : "") +
+    bylineHtml();
   window.scrollTo(0, scrollY);
   maybeStartGuide();
 }
