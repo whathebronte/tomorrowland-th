@@ -7,7 +7,7 @@
 // pretend account and an in-browser plan. Demo mode never touches
 // Firebase and is kept fully separate from the real config.
 
-import { SETS, ARTISTS, STAGES, STAGE_NAMES, GENRES, DAYS } from "./data.js";
+import { SETS, ARTISTS, STAGES, STAGE_NAMES, DAYS } from "./data.js";
 import { firebaseConfig, configIsPlaceholder } from "./config.js";
 
 const DEMO = new URLSearchParams(location.search).has("demo");
@@ -16,6 +16,43 @@ const FESTIVAL_OVER = Date.parse("2026-12-14T00:00:00+07:00");
 const DAY_COLORS = ["fri", "sat", "sun"];
 
 const SET_BY_ID = new Map(SETS.map((s) => [s.id, s]));
+
+// Genre filter: two levels. Parent families group the 16 data genres.
+// Display names tidy up the raw data labels; the data keys stay as
+// they are and are only ever translated at display time.
+const GENRE_DISPLAY = {
+  house: "House",
+  "tech house": "Tech House",
+  "afro house": "Afro House",
+  techno: "Techno",
+  "hard techno": "Hard Techno",
+  "melodic house/techno": "Melodic Techno",
+  "EDM/mainstage": "EDM",
+  "big room": "Big Room",
+  "future rave": "Future Rave",
+  "drum and bass": "Drum and Bass",
+  "dubstep/bass": "Dubstep",
+  trance: "Trance",
+  progressive: "Progressive",
+  hardstyle: "Hardstyle",
+  "disco/funk": "Disco Funk",
+  other: "Other",
+};
+const GENRE_FAMILIES = [
+  { id: "house", name: "House", genres: ["house", "tech house", "afro house"] },
+  { id: "techno", name: "Techno", genres: ["techno", "hard techno", "melodic house/techno"] },
+  { id: "mainstage", name: "Mainstage", genres: ["EDM/mainstage", "big room", "future rave"] },
+  { id: "bass", name: "Bass", genres: ["drum and bass", "dubstep/bass"] },
+  { id: "trance", name: "Trance", genres: ["trance", "progressive"] },
+  { id: "hard", name: "Hard", genres: ["hardstyle"] },
+  { id: "discofunk", name: "Disco Funk", genres: ["disco/funk"] },
+  { id: "other", name: "Other", genres: ["other"] },
+];
+const GENRE_FAMILY_BY_ID = new Map(GENRE_FAMILIES.map((f) => [f.id, f]));
+
+function genreName(key) {
+  return GENRE_DISPLAY[key] || key;
+}
 const $app = document.getElementById("app");
 const $sheet = document.getElementById("sheet-root");
 const $toast = document.getElementById("toast");
@@ -32,7 +69,9 @@ const ui = {
   day: 0, // index into DAYS
   tierFilter: null, // null | "must" | "maybe"
   search: "",
-  genres: new Set(),
+  genreFamily: null, // genre family id | null
+  genreSub: null, // genre key within the family | null (whole family)
+  genreExpanded: null, // genre family id whose sub-row is open | null
   stages: new Set(),
   picksOnly: false,
   panel: null, // null | "genres" | "stages"
@@ -298,7 +337,7 @@ function scheduleView() {
         <div class="time">${esc(s.start)} to ${esc(s.end)}</div>
         <div class="main">
           <div class="artist tap" data-action="artist" data-name="${esc(s.artist)}">${esc(s.artist)}</div>
-          <div class="meta">${esc(STAGE_NAMES[s.stage])} · ${esc(s.genre)}</div>
+          <div class="meta">${esc(STAGE_NAMES[s.stage])} · ${esc(genreName(s.genre))}</div>
           ${flagsHtml(s, flags.get(s.id))}
         </div>
       </div>`);
@@ -331,7 +370,11 @@ function filteredSets() {
   return SETS.filter((s) => {
     if (s.date !== day.date) return false;
     if (q && !s.artist.toLowerCase().includes(q)) return false;
-    if (ui.genres.size && !ui.genres.has(s.genre)) return false;
+    if (ui.genreFamily) {
+      if (ui.genreSub) {
+        if (s.genre !== ui.genreSub) return false;
+      } else if (!GENRE_FAMILY_BY_ID.get(ui.genreFamily).genres.includes(s.genre)) return false;
+    }
     if (ui.stages.size && !ui.stages.has(s.stage)) return false;
     if (ui.picksOnly && !plan.picks[s.id]) return false;
     if (ui.tierFilter && plan.picks[s.id] !== ui.tierFilter) return false;
@@ -341,7 +384,7 @@ function filteredSets() {
 
 function activeFilterCount() {
   return (
-    ui.genres.size +
+    (ui.genreFamily ? 1 : 0) +
     ui.stages.size +
     (ui.search.trim() ? 1 : 0) +
     (ui.picksOnly ? 1 : 0) +
@@ -367,7 +410,7 @@ function timetableResultsHtml() {
       .map((s) => {
         const tier = plan.picks[s.id];
         if (!s.pickable) {
-          return `<div class="setrow dimmed"><div class="time">${esc(s.start)} to ${esc(s.end)}</div><div class="main"><div class="artist">Still to be announced</div><div class="meta">${esc(s.genre)}</div></div></div>`;
+          return `<div class="setrow dimmed"><div class="time">${esc(s.start)} to ${esc(s.end)}</div><div class="main"><div class="artist">Still to be announced</div><div class="meta">${esc(genreName(s.genre))}</div></div></div>`;
         }
         const clash = dayFlags.get(s.id)?.clashes.length;
         return `
@@ -375,7 +418,7 @@ function timetableResultsHtml() {
           <div class="time">${esc(s.start)} to ${esc(s.end)}</div>
           <div class="main">
             <div class="artist"><span data-action="artist" data-name="${esc(s.artist)}">${esc(s.artist)}</span>${clash ? `<span class="clashtag">Clash</span>` : ""}</div>
-            <div class="meta">${esc(s.genre)}</div>
+            <div class="meta">${esc(genreName(s.genre))}</div>
           </div>
           <button type="button" class="tierpill ${tier || ""}" data-action="cycle" data-id="${s.id}">${tier === "must" ? "Must see" : tier === "maybe" ? "Maybe" : "Add"}</button>
         </div>`;
@@ -386,22 +429,52 @@ function timetableResultsHtml() {
   return html;
 }
 
+function genrePanelHtml() {
+  const chips = [
+    `<button class="chip ${ui.genreFamily ? "" : "on"}" data-action="genre-all">All</button>`,
+    ...GENRE_FAMILIES.map((f) => {
+      const selected = ui.genreFamily === f.id;
+      const expandable = f.genres.length > 1;
+      const expanded = ui.genreExpanded === f.id;
+      return `<span class="chip pchip ${selected ? "on" : ""}"><button class="pname" data-action="genre-parent" data-family="${f.id}">${esc(f.name)}</button>${
+        expandable
+          ? `<button class="chev" data-action="genre-expand" data-family="${f.id}" aria-label="${expanded ? "Hide" : "Show"} ${esc(f.name)} sub-genres">${expanded ? "▴" : "▾"}</button>`
+          : ""
+      }</span>`;
+    }),
+  ].join("");
+  let html = `<div class="chippanel">${chips}</div>`;
+  const fam = ui.genreExpanded ? GENRE_FAMILY_BY_ID.get(ui.genreExpanded) : null;
+  if (fam && fam.genres.length > 1) {
+    const wholeActive = ui.genreFamily === fam.id && !ui.genreSub;
+    html += `<div class="subrow"><div class="sublabel">${esc(fam.name)} family</div><button class="subchip ${wholeActive ? "on" : ""}" data-action="genre-sub" data-family="${fam.id}" data-value="">All ${esc(fam.name.toLowerCase())}</button>${fam.genres
+      .map(
+        (g) =>
+          `<button class="subchip ${ui.genreFamily === fam.id && ui.genreSub === g ? "on" : ""}" data-action="genre-sub" data-family="${fam.id}" data-value="${esc(g)}">${esc(genreName(g))}</button>`,
+      )
+      .join("")}</div>`;
+  }
+  return html;
+}
+
 function timetableView() {
   const n = activeFilterCount();
   return `
   <section class="card filters">
     <input type="search" id="search" placeholder="Search artists" value="${esc(ui.search)}" autocomplete="off">
     <div class="filterrow">
-      <button class="fbtn" data-action="panel" data-panel="genres">Genres${ui.genres.size ? ` · ${ui.genres.size}` : ""}</button>
+      <button class="fbtn" data-action="panel" data-panel="genres">Genres${
+        ui.genreSub
+          ? ` · ${esc(genreName(ui.genreSub))}`
+          : ui.genreFamily
+            ? ` · ${esc(GENRE_FAMILY_BY_ID.get(ui.genreFamily).name)}`
+            : ""
+      }</button>
       <button class="fbtn" data-action="panel" data-panel="stages">Stages${ui.stages.size ? ` · ${ui.stages.size}` : ""}</button>
       <button class="fbtn ${ui.picksOnly ? "on" : ""}" data-action="picksonly">My picks</button>
       ${n ? `<button class="fbtn" data-action="clearfilters">Clear (${n})</button>` : ""}
     </div>
-    ${
-      ui.panel === "genres"
-        ? `<div class="chippanel">${GENRES.map((g) => `<button class="chip ${ui.genres.has(g) ? "on" : ""}" data-action="chip" data-kind="genres" data-value="${esc(g)}">${esc(g)}</button>`).join("")}</div>`
-        : ""
-    }
+    ${ui.panel === "genres" ? genrePanelHtml() : ""}
     ${
       ui.panel === "stages"
         ? `<div class="chippanel">${STAGES.map((g) => `<button class="chip ${ui.stages.has(g) ? "on" : ""}" data-action="chip" data-kind="stages" data-value="${esc(g)}">${esc(STAGE_NAMES[g])}</button>`).join("")}</div>`
@@ -499,7 +572,7 @@ function artistSheetHtml(name) {
   <button class="linkbtn close" data-action="sheet-close">Close</button>
   ${header}
   <h3>${esc(name)}</h3>
-  <div class="genrepills">${genres.map((g) => `<span>${esc(g)}</span>`).join("")}</div>
+  <div class="genrepills">${genres.map((g) => `<span>${esc(genreName(g))}</span>`).join("")}</div>
   ${
     profile.bio
       ? `<p class="bio">${esc(profile.bio)}</p>`
@@ -786,7 +859,7 @@ function exportIcs() {
         `DTEND:${dt(s.endTs)}`,
         `SUMMARY:${escIcs(s.artist)}`,
         `LOCATION:${escIcs(`${STAGE_NAMES[s.stage]}, Wisdom Valley, Pattaya`)}`,
-        `DESCRIPTION:${escIcs(`${tier} · ${s.genre} · Tomorrowland Thailand 2026`)}`,
+        `DESCRIPTION:${escIcs(`${tier} · ${genreName(s.genre)} · Tomorrowland Thailand 2026`)}`,
         "END:VEVENT",
       ].join("\r\n"),
     );
@@ -905,12 +978,31 @@ document.addEventListener("click", (e) => {
   else if (a === "panel") { ui.panel = ui.panel === el.dataset.panel ? null : el.dataset.panel; render(); }
   else if (a === "picksonly") { ui.picksOnly = !ui.picksOnly; render(); }
   else if (a === "chip") {
-    const set = el.dataset.kind === "genres" ? ui.genres : ui.stages;
-    set.has(el.dataset.value) ? set.delete(el.dataset.value) : set.add(el.dataset.value);
+    ui.stages.has(el.dataset.value) ? ui.stages.delete(el.dataset.value) : ui.stages.add(el.dataset.value);
+    render();
+  }
+  else if (a === "genre-all") {
+    ui.genreFamily = null; ui.genreSub = null;
+    render();
+  }
+  else if (a === "genre-parent") {
+    const id = el.dataset.family;
+    if (ui.genreFamily === id && !ui.genreSub) ui.genreFamily = null;
+    else { ui.genreFamily = id; ui.genreSub = null; }
+    render();
+  }
+  else if (a === "genre-expand") {
+    const id = el.dataset.family;
+    ui.genreExpanded = ui.genreExpanded === id ? null : id;
+    render();
+  }
+  else if (a === "genre-sub") {
+    ui.genreFamily = el.dataset.family;
+    ui.genreSub = el.dataset.value || null;
     render();
   }
   else if (a === "clearfilters") {
-    ui.genres.clear(); ui.stages.clear(); ui.search = ""; ui.picksOnly = false; ui.tierFilter = null;
+    ui.genreFamily = null; ui.genreSub = null; ui.stages.clear(); ui.search = ""; ui.picksOnly = false; ui.tierFilter = null;
     render();
   }
   else if (a === "seg") setTier(Number(el.dataset.id), el.dataset.tier || null);

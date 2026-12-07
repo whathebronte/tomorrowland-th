@@ -185,6 +185,14 @@ button { font: inherit; cursor: pointer; }
 .chippanel { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
 .chip { border: 1px solid var(--border); background: var(--surface); border-radius: 999px; padding: 5px 11px; font-size: 13.5px; font-weight: 500; }
 .chip.on { background: var(--text); color: var(--surface); border-color: transparent; }
+.pchip { display: inline-flex; align-items: center; gap: 2px; padding: 3px 5px 3px 3px; }
+.pchip .pname { border: 0; background: none; color: inherit; padding: 2px 3px 2px 8px; }
+.pchip .chev { border: 0; padding: 0; width: 20px; height: 20px; border-radius: 50%; background: var(--surface-2); color: var(--dim); font-size: 10px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; }
+.pchip.on .chev { background: rgb(255 253 246 / 0.25); color: var(--surface); }
+.subrow { margin-top: 10px; background: var(--surface-2); border-radius: 12px; padding: 10px 12px 4px; }
+.subrow .sublabel { font-size: 11px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--dim); margin-bottom: 7px; }
+.subchip { border: 1px solid var(--border); background: var(--surface); border-radius: 999px; padding: 4px 11px; font-size: 13px; font-weight: 500; margin: 0 6px 6px 0; }
+.subchip.on { background: var(--mint); border-color: transparent; color: #fff; }
 .statusline { margin-top: 14px; color: var(--dim); font-size: 14px; }
 .stagehead { font-family: "Anton", sans-serif; font-size: 19px; margin: 22px 2px 0; letter-spacing: 0.01em; }
 
